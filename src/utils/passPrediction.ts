@@ -16,14 +16,15 @@ import {
 
 /** Sun elevation above observer's horizon */
 function sunElevation(observer: Observer, date: Date): number {
-  const sun = sunEci(date);
-  const sunMag = Math.sqrt(sun[0] ** 2 + sun[1] ** 2 + sun[2] ** 2);
-  const sunUnit: [number, number, number] = [
-    sun[0] / sunMag,
-    sun[1] / sunMag,
-    sun[2] / sunMag,
-  ];
-  const sunSat = { posEci: sunUnit, velEci: [0, 0, 0] as [number, number, number] };
+  // Use the actual Sun ECI position (~149,597,870 km from Earth centre).
+  // It must be passed at its true distance so that it is much farther than
+  // the observer radius (~6378 km); only then does (sun - obs) ≈ sun direction
+  // and the look-angle computation returns the correct elevation.
+  const sun = sunEci(date); // [x, y, z] in km, magnitude ~1.5 × 10^8 km
+  const sunSat = {
+    posEci: sun as [number, number, number],
+    velEci: [0, 0, 0] as [number, number, number],
+  };
   const angles = getLookAngles(sunSat, observer, date);
   return angles.elevation;
 }

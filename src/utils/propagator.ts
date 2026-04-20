@@ -359,7 +359,7 @@ export function dopplerShift(rangeRate: number, freqMHz: number): number {
 export function orbitalPeriod(sat: StoredSatellite): number {
   if (sat.type === 'tle' && sat.tle) {
     const satrec = satellite.twoline2satrec(sat.tle.line1, sat.tle.line2);
-    // no (mean motion) in revs/day from TLE
+    // satellite.js stores mean motion as `no` in rad/min (converted from TLE revs/day).
     const n = satrec.no; // rad/min
     if (!n) return 5400;
     return (2 * Math.PI) / n / 60; // seconds
