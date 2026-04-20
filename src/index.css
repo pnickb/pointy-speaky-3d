@@ -1,0 +1,241 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ── Reset & base ─────────────────────────────────────────────────────────── */
+* {
+  box-sizing: border-box;
+}
+
+html, body, #root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  background: #060912;
+  color: #e2e8f0;
+  font-family: 'Inter', system-ui, sans-serif;
+  overflow: hidden;
+}
+
+/* ── Leaflet overrides ───────────────────────────────────────────────────── */
+.leaflet-container {
+  background: #060912 !important;
+  font-family: 'Inter', system-ui, sans-serif;
+}
+
+.leaflet-control-attribution {
+  background: rgba(6, 9, 18, 0.7) !important;
+  color: #64748b !important;
+  font-size: 10px !important;
+}
+
+.leaflet-control-attribution a {
+  color: #94a3b8 !important;
+}
+
+.leaflet-control-zoom a {
+  background: #0f1628 !important;
+  color: #94a3b8 !important;
+  border-color: #1e2a48 !important;
+}
+
+.leaflet-control-zoom a:hover {
+  background: #1e2a48 !important;
+  color: #e2e8f0 !important;
+}
+
+/* ── Scrollbars ──────────────────────────────────────────────────────────── */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: #0f1628;
+}
+::-webkit-scrollbar-thumb {
+  background: #1e2a48;
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #263459;
+}
+
+/* ── Glassmorphism panel ─────────────────────────────────────────────────── */
+.glass-panel {
+  background: rgba(15, 22, 40, 0.85);
+  border: 1px solid rgba(34, 211, 238, 0.12);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+/* ── Glow effects ────────────────────────────────────────────────────────── */
+.glow-cyan {
+  text-shadow: 0 0 8px rgba(34, 211, 238, 0.6);
+}
+
+.glow-amber {
+  text-shadow: 0 0 8px rgba(251, 191, 36, 0.6);
+}
+
+/* ── Satellite list item ─────────────────────────────────────────────────── */
+.sat-item:hover {
+  background: rgba(34, 211, 238, 0.06);
+}
+
+.sat-item.selected {
+  background: rgba(34, 211, 238, 0.12);
+  border-color: rgba(34, 211, 238, 0.4);
+}
+
+/* ── Input overrides ─────────────────────────────────────────────────────── */
+.dark-input {
+  background: rgba(6, 9, 18, 0.8);
+  border: 1px solid rgba(34, 211, 238, 0.2);
+  color: #e2e8f0;
+  border-radius: 6px;
+  padding: 6px 10px;
+  font-size: 13px;
+  outline: none;
+  transition: border-color 0.15s;
+  width: 100%;
+}
+
+.dark-input:focus {
+  border-color: rgba(34, 211, 238, 0.6);
+  box-shadow: 0 0 0 2px rgba(34, 211, 238, 0.1);
+}
+
+.dark-input::placeholder {
+  color: #475569;
+}
+
+textarea.dark-input {
+  resize: vertical;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+}
+
+/* ── Buttons ─────────────────────────────────────────────────────────────── */
+.btn-primary {
+  background: linear-gradient(135deg, #0891b2, #0e7490);
+  color: white;
+  border: none;
+  border-radius: 6px;
+  padding: 7px 14px;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.btn-primary:hover {
+  background: linear-gradient(135deg, #06b6d4, #0891b2);
+  box-shadow: 0 0 12px rgba(34, 211, 238, 0.3);
+}
+
+.btn-secondary {
+  background: rgba(30, 42, 72, 0.8);
+  color: #94a3b8;
+  border: 1px solid rgba(34, 211, 238, 0.15);
+  border-radius: 6px;
+  padding: 7px 14px;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.btn-secondary:hover {
+  background: rgba(38, 52, 89, 0.9);
+  color: #e2e8f0;
+  border-color: rgba(34, 211, 238, 0.3);
+}
+
+.btn-danger {
+  background: rgba(239, 68, 68, 0.12);
+  color: #f87171;
+  border: 1px solid rgba(239, 68, 68, 0.2);
+  border-radius: 6px;
+  padding: 4px 10px;
+  font-size: 12px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.btn-danger:hover {
+  background: rgba(239, 68, 68, 0.2);
+  border-color: rgba(239, 68, 68, 0.4);
+}
+
+/* ── Tab bar ─────────────────────────────────────────────────────────────── */
+.tab-bar {
+  display: flex;
+  border-bottom: 1px solid rgba(34, 211, 238, 0.1);
+  margin-bottom: 8px;
+}
+
+.tab {
+  padding: 6px 12px;
+  font-size: 12px;
+  font-weight: 500;
+  color: #64748b;
+  cursor: pointer;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  transition: all 0.15s;
+}
+
+.tab:hover {
+  color: #94a3b8;
+}
+
+.tab.active {
+  color: #22d3ee;
+  border-bottom-color: #22d3ee;
+}
+
+/* ── Badge ───────────────────────────────────────────────────────────────── */
+.badge {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 9999px;
+  font-size: 10px;
+  font-weight: 600;
+  font-family: 'JetBrains Mono', monospace;
+}
+
+/* ── Animations ──────────────────────────────────────────────────────────── */
+@keyframes pulse-dot {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.6; transform: scale(0.8); }
+}
+
+.live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #22d3ee;
+  animation: pulse-dot 1.5s ease-in-out infinite;
+  display: inline-block;
+}
+
+@keyframes blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.4; }
+}
+
+.blink {
+  animation: blink 2s ease-in-out infinite;
+}
+
+/* ── Compass ─────────────────────────────────────────────────────────────── */
+.compass-ring {
+  stroke: rgba(34, 211, 238, 0.3);
+}
+
+.compass-needle {
+  filter: drop-shadow(0 0 4px rgba(34, 211, 238, 0.6));
+}

@@ -1,0 +1,179 @@
+/**
+ * Pass prediction engine.
+ * Finds AOS (Acquisition of Signal), TCA (Time of Closest Approach / max elevation),
+ * and LOS (Loss of Signal) for a satellite as seen from an observer.
+ */
+
+import type { StoredSatellite, Observer, SatellitePass, PassEvent } from '../types/satellite';
+import {
+  getSatelliteEci,
+  getLookAngles,
+  dopplerShift,
+  orbitalPeriod,
+  sunEci,
+  inEarthShadow,
+} from './propagator';
+
+/** Sun elevation above observer's horizon */
+function sunElevation(observer: Observer, date: Date): number {
+  const sun = sunEci(date);
+  const sunMag = Math.sqrt(sun[0] ** 2 + sun[1] ** 2 + sun[2] ** 2);
+  const sunUnit: [number, number, number] = [
+    sun[0] / sunMag,
+    sun[1] / sunMag,
+    sun[2] / sunMag,
+  ];
+  const sunSat = { posEci: sunUnit, velEci: [0, 0, 0] as [number, number, number] };
+  const angles = getLookAngles(sunSat, observer, date);
+  return angles.elevation;
+}
+
+/**
+ * Predict satellite passes visible from observer within the given time window.
+ *
+ * @param sat      - satellite to predict
+ * @param observer - observer location
+ * @param start    - search window start
+ * @param hours    - number of hours to search
+ * @param maxPasses - max number of passes to return
+ */
+export function predictPasses(
+  sat: StoredSatellite,
+  observer: Observer,
+  start: Date,
+  hours: number = 24,
+  maxPasses: number = 10
+): SatellitePass[] {
+  const minEl = observer.minElevation;
+  const period = orbitalPeriod(sat);
+  const step = Math.min(30, period / 60); // coarse step ≤30 s
+  const endTime = start.getTime() + hours * 3600 * 1000;
+  const passes: SatellitePass[] = [];
+  let t = start.getTime();
+  let prevEl = -90;
+  let inPass = false;
+  let passStart = 0;
+
+  while (t <= endTime && passes.length < maxPasses) {
+    const date = new Date(t);
+    const eci = getSatelliteEci(sat, date);
+    if (eci) {
+      const look = getLookAngles(eci, observer, date);
+      const el = look.elevation;
+
+      if (!inPass && prevEl < minEl && el >= minEl) {
+        // Rising edge — refine AOS
+        const aos = refineTime(sat, observer, t - step * 1000, t, minEl, 'rise');
+        passStart = aos;
+        inPass = true;
+      }
+
+      if (inPass && prevEl >= minEl && el < minEl) {
+        // Falling edge — refine LOS
+        const los = refineTime(sat, observer, t - step * 1000, t, minEl, 'set');
+        const pass = buildPass(sat, observer, passStart, los);
+        if (pass) passes.push(pass);
+        inPass = false;
+      }
+
+      prevEl = el;
+    }
+    t += step * 1000;
+  }
+
+  return passes;
+}
+
+/** Binary-search for the time when elevation crosses minEl */
+function refineTime(
+  sat: StoredSatellite,
+  observer: Observer,
+  t0: number,
+  t1: number,
+  minEl: number,
+  edge: 'rise' | 'set'
+): number {
+  let lo = t0;
+  let hi = t1;
+  for (let i = 0; i < 20; i++) {
+    const mid = (lo + hi) / 2;
+    const eci = getSatelliteEci(sat, new Date(mid));
+    if (!eci) break;
+    const el = getLookAngles(eci, observer, new Date(mid)).elevation;
+    if (edge === 'rise') {
+      if (el < minEl) lo = mid;
+      else hi = mid;
+    } else {
+      if (el >= minEl) lo = mid;
+      else hi = mid;
+    }
+  }
+  return (lo + hi) / 2;
+}
+
+/** Build a SatellitePass from AOS to LOS timestamps */
+function buildPass(
+  sat: StoredSatellite,
+  observer: Observer,
+  aosMs: number,
+  losMs: number
+): SatellitePass | null {
+  if (losMs <= aosMs) return null;
+
+  // Sample the pass to find max elevation
+  const steps = 60;
+  const dt = (losMs - aosMs) / steps;
+  let maxEl = -90;
+  let tcaMs = aosMs;
+
+  for (let i = 0; i <= steps; i++) {
+    const t = aosMs + i * dt;
+    const eci = getSatelliteEci(sat, new Date(t));
+    if (!eci) continue;
+    const el = getLookAngles(eci, observer, new Date(t)).elevation;
+    if (el > maxEl) {
+      maxEl = el;
+      tcaMs = t;
+    }
+  }
+
+  const makeEvent = (ms: number): PassEvent => {
+    const d = new Date(ms);
+    const eci = getSatelliteEci(sat, d);
+    if (!eci) return { time: d, azimuth: 0, elevation: 0 };
+    const look = getLookAngles(eci, observer, d);
+    return { time: d, azimuth: look.azimuth, elevation: look.elevation };
+  };
+
+  const riseEvent = makeEvent(aosMs);
+  const tcaEvent = makeEvent(tcaMs);
+  const setEvent = makeEvent(losMs);
+
+  // Doppler at key times
+  const dopplerAt = (ms: number): number => {
+    const d = new Date(ms);
+    const eci = getSatelliteEci(sat, d);
+    if (!eci) return 0;
+    const look = getLookAngles(eci, observer, d);
+    return dopplerShift(look.rangeRate, observer.radioFrequency);
+  };
+
+  // Visual pass detection: observer in darkness + sat illuminated
+  const tcaDate = new Date(tcaMs);
+  const sunEl = sunElevation(observer, tcaDate);
+  const eciTCA = getSatelliteEci(sat, tcaDate);
+  const satIlluminated = eciTCA ? !inEarthShadow(eciTCA.posEci, sunEci(tcaDate)) : false;
+  const isVisualPass = sunEl < -6 && satIlluminated;
+
+  return {
+    rise: riseEvent,
+    maxEl: tcaEvent,
+    set: setEvent,
+    maxElevation: maxEl,
+    durationSeconds: (losMs - aosMs) / 1000,
+    isVisualPass,
+    dopplerRise: dopplerAt(aosMs),
+    dopplerTCA: dopplerAt(tcaMs),
+    dopplerSet: dopplerAt(losMs),
+  };
+}

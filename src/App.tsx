@@ -1,0 +1,435 @@
+import React, { useState, useEffect, useCallback, useRef } from 'react';
+import type {
+  StoredSatellite,
+  Observer,
+  SatellitePass,
+  GroundTrackPoint,
+  LookAngles,
+} from './types/satellite';
+import {
+  getSatelliteEci,
+  getSatellitePosition,
+  getLookAngles,
+  computeGroundTrack,
+  inEarthShadow,
+  sunEci,
+} from './utils/propagator';
+import { predictPasses } from './utils/passPrediction';
+import SatelliteMap from './components/SatelliteMap';
+import SatelliteList from './components/SatelliteList';
+import SatelliteForm from './components/SatelliteForm';
+import ObserverForm from './components/ObserverForm';
+import PointingInfo from './components/PointingInfo';
+import PassPredictions from './components/PassPredictions';
+import SkyPlot from './components/SkyPlot';
+
+// ─── Persistence keys ─────────────────────────────────────────────────────────
+const LS_SATELLITES = 'ps_satellites';
+const LS_OBSERVER = 'ps_observer';
+const LS_SELECTED = 'ps_selected';
+
+const DEFAULT_OBSERVER: Observer = {
+  latitude: 37.7749,
+  longitude: -122.4194,
+  altitude: 30,
+  name: 'San Francisco',
+  minElevation: 5,
+  radioFrequency: 145.825,
+};
+
+function loadFromLS<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+type RightTab = 'pointing' | 'passes' | 'skyplot';
+type LeftTab = 'satellites' | 'add' | 'observer';
+
+export default function App() {
+  // State
+  const [satellites, setSatellites] = useState<StoredSatellite[]>(() =>
+    loadFromLS<StoredSatellite[]>(LS_SATELLITES, [])
+  );
+  const [selectedId, setSelectedId] = useState<string | null>(() =>
+    loadFromLS<string | null>(LS_SELECTED, null)
+  );
+  const [observer, setObserver] = useState<Observer>(() =>
+    loadFromLS<Observer>(LS_OBSERVER, DEFAULT_OBSERVER)
+  );
+
+  const [leftTab, setLeftTab] = useState<LeftTab>('satellites');
+  const [rightTab, setRightTab] = useState<RightTab>('pointing');
+
+  const [groundTracks, setGroundTracks] = useState<Record<string, GroundTrackPoint[]>>({});
+  const [currentPositions, setCurrentPositions] = useState<
+    Record<string, { lat: number; lon: number; alt: number; velocity: number; inShadow: boolean }>
+  >({});
+  const [currentLookAngles, setCurrentLookAngles] = useState<LookAngles | null>(null);
+  const [passes, setPasses] = useState<SatellitePass[]>([]);
+  const [passesLoading, setPassesLoading] = useState(false);
+  const [now, setNow] = useState(new Date());
+
+  // Track if we need to recompute ground tracks when satellites change
+  const tracksComputedRef = useRef<Set<string>>(new Set());
+
+  // ─── Persist to localStorage ────────────────────────────────────────────────
+  useEffect(() => {
+    localStorage.setItem(LS_SATELLITES, JSON.stringify(satellites));
+  }, [satellites]);
+
+  useEffect(() => {
+    localStorage.setItem(LS_OBSERVER, JSON.stringify(observer));
+  }, [observer]);
+
+  useEffect(() => {
+    if (selectedId) localStorage.setItem(LS_SELECTED, JSON.stringify(selectedId));
+  }, [selectedId]);
+
+  // ─── Real-time tick ─────────────────────────────────────────────────────────
+  useEffect(() => {
+    const timer = setInterval(() => setNow(new Date()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  // ─── Compute ground tracks when satellites change ───────────────────────────
+  useEffect(() => {
+    satellites.forEach((sat) => {
+      if (!tracksComputedRef.current.has(sat.id)) {
+        tracksComputedRef.current.add(sat.id);
+        // Compute async to avoid blocking UI
+        setTimeout(() => {
+          const track = computeGroundTrack(sat, new Date(), 3);
+          setGroundTracks((prev) => ({ ...prev, [sat.id]: track }));
+        }, 0);
+      }
+    });
+    // Cleanup removed satellites
+    const ids = new Set(satellites.map((s) => s.id));
+    tracksComputedRef.current.forEach((id) => {
+      if (!ids.has(id)) tracksComputedRef.current.delete(id);
+    });
+  }, [satellites]);
+
+  // ─── Update current positions every tick ────────────────────────────────────
+  useEffect(() => {
+    const newPos: typeof currentPositions = {};
+    satellites.forEach((sat) => {
+      const pos = getSatellitePosition(sat, now);
+      if (pos) {
+        newPos[sat.id] = {
+          lat: pos.latitude,
+          lon: pos.longitude,
+          alt: pos.altitude,
+          velocity: pos.velocity,
+          inShadow: pos.inShadow,
+        };
+      }
+    });
+    setCurrentPositions(newPos);
+  }, [now, satellites]);
+
+  // ─── Update look angles for selected satellite ───────────────────────────────
+  useEffect(() => {
+    if (!selectedId) {
+      setCurrentLookAngles(null);
+      return;
+    }
+    const sat = satellites.find((s) => s.id === selectedId);
+    if (!sat) {
+      setCurrentLookAngles(null);
+      return;
+    }
+    const eci = getSatelliteEci(sat, now);
+    if (!eci) {
+      setCurrentLookAngles(null);
+      return;
+    }
+    const look = getLookAngles(eci, observer, now);
+    setCurrentLookAngles(look);
+  }, [now, selectedId, satellites, observer]);
+
+  // ─── Predict passes when selected satellite or observer changes ──────────────
+  const computePasses = useCallback(() => {
+    if (!selectedId) {
+      setPasses([]);
+      return;
+    }
+    const sat = satellites.find((s) => s.id === selectedId);
+    if (!sat) {
+      setPasses([]);
+      return;
+    }
+    setPassesLoading(true);
+    setTimeout(() => {
+      const result = predictPasses(sat, observer, new Date(), 24, 10);
+      setPasses(result);
+      setPassesLoading(false);
+    }, 50);
+  }, [selectedId, satellites, observer]);
+
+  useEffect(() => {
+    computePasses();
+  }, [computePasses]);
+
+  // ─── Handlers ───────────────────────────────────────────────────────────────
+  const handleAddSatellite = (sat: StoredSatellite) => {
+    setSatellites((prev) => [sat, ...prev]);
+    setSelectedId(sat.id);
+    setLeftTab('satellites');
+  };
+
+  const handleDeleteSatellite = (id: string) => {
+    setSatellites((prev) => prev.filter((s) => s.id !== id));
+    if (selectedId === id) setSelectedId(null);
+    tracksComputedRef.current.delete(id);
+    setGroundTracks((prev) => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+  };
+
+  const handleExport = () => {
+    const blob = new Blob([JSON.stringify(satellites, null, 2)], {
+      type: 'application/json',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `satellites-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleImport = (imported: StoredSatellite[]) => {
+    setSatellites((prev) => {
+      const existingIds = new Set(prev.map((s) => s.id));
+      const newSats = imported.filter((s) => !existingIds.has(s.id));
+      return [...newSats, ...prev];
+    });
+  };
+
+  const handleSelectSatellite = (id: string) => {
+    setSelectedId((prev) => (prev === id ? null : id));
+    setRightTab('pointing');
+  };
+
+  const selectedSat = satellites.find((s) => s.id === selectedId) ?? null;
+  const selPos = selectedId ? currentPositions[selectedId] : null;
+
+  // Is the selected satellite currently visible?
+  const isCurrentlyVisible = (() => {
+    if (!selectedId || !selPos) return false;
+    const sun = sunEci(now);
+    const eci = getSatelliteEci(selectedSat!, now);
+    if (!eci) return false;
+    const illuminated = !inEarthShadow(eci.posEci, sun);
+    const sunElevation = (() => {
+      // Approximate sun elevation
+      const sunMag = Math.sqrt(sun[0] ** 2 + sun[1] ** 2 + sun[2] ** 2);
+      const sunUnit: [number, number, number] = [sun[0] / sunMag, sun[1] / sunMag, sun[2] / sunMag];
+      const look = getLookAngles({ posEci: sunUnit, velEci: [0, 0, 0] }, observer, now);
+      return look.elevation;
+    })();
+    return illuminated && sunElevation < -6 && (currentLookAngles?.elevation ?? -90) > 0;
+  })();
+
+  return (
+    <div className="flex flex-col h-screen bg-space-950 overflow-hidden">
+      {/* ── Header ─────────────────────────────────────────────────────────── */}
+      <header
+        className="flex items-center gap-3 px-4 py-2 border-b"
+        style={{ borderColor: 'rgba(34,211,238,0.12)', background: 'rgba(10,14,26,0.95)' }}
+      >
+        <div className="flex items-center gap-2">
+          <span className="text-lg">🛰️</span>
+          <span className="font-bold text-cyan-400 glow-cyan tracking-tight text-base">
+            Pointy Speaky
+          </span>
+          <span className="text-slate-500 text-xs hidden sm:block">Satellite Tracker</span>
+        </div>
+        <div className="flex-1" />
+        {/* UTC clock */}
+        <div className="flex items-center gap-1.5">
+          <span className="live-dot" />
+          <span className="font-mono text-xs text-slate-300">
+            {now.toUTCString().slice(5, 25)} UTC
+          </span>
+        </div>
+        {selectedSat && (
+          <div className="flex items-center gap-1.5 ml-2 border-l border-cyan-900/30 pl-3">
+            <div
+              className="w-2 h-2 rounded-full"
+              style={{
+                background: selectedSat.color,
+                boxShadow: `0 0 6px ${selectedSat.color}`,
+              }}
+            />
+            <span className="text-xs text-slate-300">{selectedSat.name}</span>
+            {currentLookAngles && (
+              <span
+                className={`badge ml-1 ${
+                  currentLookAngles.elevation > 0
+                    ? 'bg-green-900/40 text-green-400'
+                    : 'bg-slate-800 text-slate-500'
+                }`}
+              >
+                {currentLookAngles.elevation > 0
+                  ? `↑ ${currentLookAngles.elevation.toFixed(1)}°`
+                  : `↓ ${currentLookAngles.elevation.toFixed(1)}°`}
+              </span>
+            )}
+          </div>
+        )}
+      </header>
+
+      {/* ── Main layout ────────────────────────────────────────────────────── */}
+      <div className="flex flex-1 overflow-hidden">
+        {/* Left panel */}
+        <div
+          className="flex flex-col w-72 flex-shrink-0 border-r overflow-hidden"
+          style={{ borderColor: 'rgba(34,211,238,0.1)', background: 'rgba(10,14,26,0.95)' }}
+        >
+          {/* Left tab bar */}
+          <div className="tab-bar px-3 pt-1">
+            {(['satellites', 'add', 'observer'] as LeftTab[]).map((t) => (
+              <button
+                key={t}
+                className={`tab ${leftTab === t ? 'active' : ''}`}
+                onClick={() => setLeftTab(t)}
+              >
+                {t === 'satellites' ? '🛰 List' : t === 'add' ? '+ Add' : '📍 Observer'}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex-1 overflow-y-auto">
+            {leftTab === 'satellites' && (
+              <SatelliteList
+                satellites={satellites}
+                selectedId={selectedId}
+                onSelect={handleSelectSatellite}
+                onDelete={handleDeleteSatellite}
+                onExport={handleExport}
+                onImport={handleImport}
+              />
+            )}
+            {leftTab === 'add' && (
+              <SatelliteForm onAdd={handleAddSatellite} existing={satellites} />
+            )}
+            {leftTab === 'observer' && (
+              <ObserverForm observer={observer} onChange={setObserver} />
+            )}
+          </div>
+        </div>
+
+        {/* Center — Map */}
+        <div className="flex-1 relative overflow-hidden">
+          <SatelliteMap
+            satellites={satellites}
+            selectedId={selectedId}
+            observer={observer}
+            groundTracks={groundTracks}
+            currentPositions={currentPositions}
+          />
+
+          {/* Map overlay — no satellite selected hint */}
+          {!selectedSat && satellites.length > 0 && (
+            <div
+              className="absolute bottom-4 left-1/2 -translate-x-1/2 glass-panel rounded-lg px-4 py-2 text-xs text-slate-400"
+              style={{ pointerEvents: 'none' }}
+            >
+              Click a satellite in the list to select it
+            </div>
+          )}
+        </div>
+
+        {/* Right panel */}
+        <div
+          className="flex flex-col w-80 flex-shrink-0 border-l overflow-hidden"
+          style={{ borderColor: 'rgba(34,211,238,0.1)', background: 'rgba(10,14,26,0.95)' }}
+        >
+          {/* Right tab bar */}
+          <div className="tab-bar px-3 pt-1">
+            {(['pointing', 'passes', 'skyplot'] as RightTab[]).map((t) => (
+              <button
+                key={t}
+                className={`tab ${rightTab === t ? 'active' : ''}`}
+                onClick={() => setRightTab(t)}
+              >
+                {t === 'pointing' ? '🎯 Pointing' : t === 'passes' ? '📅 Passes' : '🌐 Sky'}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex-1 overflow-y-auto p-3">
+            {rightTab === 'pointing' && (
+              <PointingInfo
+                satName={selectedSat?.name ?? ''}
+                satColor={selectedSat?.color ?? '#22d3ee'}
+                lookAngles={currentLookAngles}
+                position={selPos ?? null}
+                radioFrequency={observer.radioFrequency}
+                isVisible={isCurrentlyVisible}
+              />
+            )}
+            {rightTab === 'passes' && (
+              <PassPredictions
+                passes={passes}
+                loading={passesLoading}
+                onRefresh={computePasses}
+              />
+            )}
+            {rightTab === 'skyplot' && (
+              <div className="flex flex-col gap-3">
+                <div className="text-xs font-semibold text-slate-300 uppercase tracking-wider">
+                  Sky Plot — Pass Tracks
+                </div>
+                {selectedSat ? (
+                  <SkyPlot
+                    passes={passes}
+                    satColor={selectedSat.color}
+                    observer={observer}
+                    sat={selectedSat}
+                    currentAzimuth={currentLookAngles?.azimuth}
+                    currentElevation={currentLookAngles?.elevation}
+                  />
+                ) : (
+                  <div className="text-xs text-slate-500 text-center py-6">
+                    Select a satellite to see sky plot
+                  </div>
+                )}
+                {selectedSat && (
+                  <div className="text-[10px] text-slate-500 text-center">
+                    ● Current position &nbsp;|&nbsp; Lines = upcoming passes
+                    <br />
+                    {passes.length > 0 && `${passes.length} passes in next 24 hours`}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Observer quick-info footer */}
+          <div
+            className="px-3 py-2 border-t text-[10px] text-slate-500 flex items-center gap-2"
+            style={{ borderColor: 'rgba(34,211,238,0.08)' }}
+          >
+            <span>📍</span>
+            <span className="font-mono">
+              {observer.latitude.toFixed(3)}°, {observer.longitude.toFixed(3)}°
+            </span>
+            {observer.name && (
+              <span className="text-slate-600 truncate">{observer.name}</span>
+            )}
+            <span className="ml-auto">{observer.radioFrequency} MHz</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
