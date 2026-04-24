@@ -362,7 +362,8 @@ export function orbitalPeriod(sat: StoredSatellite): number {
     // satellite.js stores mean motion as `no` in rad/min (converted from TLE revs/day).
     const n = satrec.no; // rad/min
     if (!n) return 5400;
-    return (2 * Math.PI) / n / 60; // seconds
+    // period (seconds) = (2π / n [rad/min]) * 60 (sec/min)
+    return (2 * Math.PI) / n * 60; // seconds
   }
   if (sat.type === 'keplerian' && sat.elements) {
     const a = sat.elements.semiMajorAxis;

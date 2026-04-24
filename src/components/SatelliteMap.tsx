@@ -61,21 +61,28 @@ function makeObserverIcon() {
 
 /** Auto-pan to selected satellite when it changes */
 function MapController({
+  selectedId,
   selectedPos,
+  shouldFocus,
 }: {
+  selectedId: string | null;
   selectedPos: { lat: number; lon: number } | null;
+  shouldFocus: boolean;
 }) {
   const map = useMap();
-  const prevSelectedRef = useRef<string | null>(null);
-  const selKey = selectedPos ? `${selectedPos.lat},${selectedPos.lon}` : null;
+  const prevSelectedIdRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (selectedPos && selKey !== prevSelectedRef.current) {
-      map.panTo([selectedPos.lat, selectedPos.lon], { animate: true, duration: 0.8 });
-      prevSelectedRef.current = selKey;
+    const isSelectionChange = selectedId !== prevSelectedIdRef.current;
+    if (isSelectionChange && selectedPos && shouldFocus) {
+      const target = L.latLng(selectedPos.lat, selectedPos.lon);
+      const alreadyVisible = map.getBounds().contains(target);
+      if (!alreadyVisible) {
+        map.panTo([selectedPos.lat, selectedPos.lon], { animate: true, duration: 0.8 });
+      }
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selKey]);
+    prevSelectedIdRef.current = selectedId;
+  }, [selectedId, selectedPos, shouldFocus, map]);
 
   return null;
 }
@@ -88,6 +95,8 @@ export default function SatelliteMap({
   currentPositions,
 }: Props) {
   const selectedPos = selectedId ? currentPositions[selectedId] : null;
+  const selectedSat = selectedId ? satellites.find((sat) => sat.id === selectedId) ?? null : null;
+  const shouldFocusSelected = selectedSat?.showLocation === true;
 
   return (
     <MapContainer
@@ -137,9 +146,9 @@ export default function SatelliteMap({
         return (
           <React.Fragment key={sat.id}>
             {/* Ground track segments */}
-            {segments.map((seg, i) => (
+            {sat.showGroundTrack !== false && segments.map((seg, i) => (
               <Polyline
-                key={`track-${sat.id}-${i}`}
+                key={`track-${sat.id}-${i}-${isSelected ? 'selected' : 'unselected'}`}
                 positions={seg.map((p) => [p.lat, p.lon])}
                 color={sat.color}
                 weight={isSelected ? 2 : 1}
@@ -149,7 +158,7 @@ export default function SatelliteMap({
             ))}
 
             {/* Footprint circle */}
-            {pos && isSelected && footprintRadius > 0 && (
+            {pos && sat.showVisibilityCircle !== false && footprintRadius > 0 && (
               <Circle
                 center={[pos.lat, pos.lon]}
                 radius={footprintRadius}
@@ -161,7 +170,7 @@ export default function SatelliteMap({
             )}
 
             {/* Current position marker */}
-            {pos && (
+            {pos && sat.showLocation !== false && (
               <Marker
                 position={[pos.lat, pos.lon]}
                 icon={makeSatIcon(sat.color, isSelected)}
@@ -188,7 +197,11 @@ export default function SatelliteMap({
         );
       })}
 
-      <MapController selectedPos={selectedPos ? { lat: selectedPos.lat, lon: selectedPos.lon } : null} />
+      <MapController
+        selectedId={selectedId}
+        selectedPos={selectedPos ? { lat: selectedPos.lat, lon: selectedPos.lon } : null}
+        shouldFocus={shouldFocusSelected}
+      />
     </MapContainer>
   );
 }

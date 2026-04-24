@@ -9,22 +9,37 @@ export interface TLEEntry {
   line2: string;
 }
 
-const CELESTRAK_BASE = 'https://celestrak.org/GPTF/gp.php';
-const CORS_PROXY = ''; // Leave empty; fetch directly from Celestrak
+const CELESTRAK_BASE = 'https://celestrak.org/NORAD/elements/gp.php';
+const CORS_PROXY = 'https://api.allorigins.win/raw?url=';
+
+async function fetchTextWithFallback(url: string, timeoutMs: number): Promise<string | null> {
+  const urls = [
+    url,
+    `${CORS_PROXY}${encodeURIComponent(url)}`,
+  ];
+
+  for (const attemptUrl of urls) {
+    try {
+      const resp = await fetch(attemptUrl, { signal: AbortSignal.timeout(timeoutMs) });
+      if (!resp.ok) continue;
+      const text = await resp.text();
+      if (text.trim().length > 0) return text;
+    } catch {
+      // Try the next endpoint if this one fails (e.g. CORS, timeout, network).
+    }
+  }
+
+  return null;
+}
 
 /**
  * Fetch TLE for a single satellite by NORAD ID.
  */
 export async function fetchTLEByNorad(noradId: number): Promise<TLEEntry | null> {
-  try {
-    const url = `${CELESTRAK_BASE}?CATNR=${noradId}&FORMAT=TLE`;
-    const resp = await fetch(url, { signal: AbortSignal.timeout(10000) });
-    if (!resp.ok) return null;
-    const text = await resp.text();
-    return parseTLEText(text);
-  } catch {
-    return null;
-  }
+  const url = `${CELESTRAK_BASE}?CATNR=${noradId}&FORMAT=TLE`;
+  const text = await fetchTextWithFallback(url, 10000);
+  if (!text) return null;
+  return parseTLEText(text);
 }
 
 /**
@@ -33,15 +48,10 @@ export async function fetchTLEByNorad(noradId: number): Promise<TLEEntry | null>
 export async function fetchTLEGroup(
   group: string
 ): Promise<TLEEntry[]> {
-  try {
-    const url = `https://celestrak.org/GPTF/gp.php?GROUP=${group}&FORMAT=TLE`;
-    const resp = await fetch(url, { signal: AbortSignal.timeout(15000) });
-    if (!resp.ok) return [];
-    const text = await resp.text();
-    return parseTLEBatch(text);
-  } catch {
-    return [];
-  }
+  const url = `${CELESTRAK_BASE}?GROUP=${group}&FORMAT=TLE`;
+  const text = await fetchTextWithFallback(url, 15000);
+  if (!text) return [];
+  return parseTLEBatch(text);
 }
 
 function parseTLEText(text: string): TLEEntry | null {

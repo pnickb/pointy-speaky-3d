@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { StoredSatellite } from '../types/satellite';
 import { fetchTLEByNorad, fetchTLEGroup } from '../utils/celestrak';
 import { v4 as uuidv4 } from 'uuid';
@@ -52,6 +53,9 @@ export default function TLEFetchModal({ onAdd, onClose, existing }: Props) {
           type: 'tle',
           tle: { line1: entry.line1, line2: entry.line2 },
           color,
+          showLocation: false,
+          showGroundTrack: false,
+          showVisibilityCircle: false,
           createdAt: new Date().toISOString(),
         };
         onAdd([sat]);
@@ -81,6 +85,9 @@ export default function TLEFetchModal({ onAdd, onClose, existing }: Props) {
             type: 'tle' as const,
             tle: { line1: e.line1, line2: e.line2 },
             color: COLORS[(existing.length + i) % COLORS.length],
+            showLocation: false,
+            showGroundTrack: false,
+            showVisibilityCircle: false,
             createdAt: new Date().toISOString(),
           }));
         onAdd(newSats);
@@ -91,8 +98,8 @@ export default function TLEFetchModal({ onAdd, onClose, existing }: Props) {
     }
   };
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center">
+  const modal = (
+    <div className="fixed inset-0 z-[5000] flex items-center justify-center">
       {/* Backdrop */}
       <div className="absolute inset-0 bg-black/70 backdrop-blur-sm" onClick={onClose} />
 
@@ -177,4 +184,6 @@ export default function TLEFetchModal({ onAdd, onClose, existing }: Props) {
       </div>
     </div>
   );
+
+  return createPortal(modal, document.body);
 }

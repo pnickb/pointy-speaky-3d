@@ -32,6 +32,12 @@ export interface StoredSatellite {
   elements?: OrbitalElements;
   notes?: string;
   color: string;
+  /** Show current location marker (dot) on map */
+  showLocation?: boolean;
+  /** Show ground-track polyline on map */
+  showGroundTrack?: boolean;
+  /** Show visibility footprint circle when selected */
+  showVisibilityCircle?: boolean;
   createdAt: string;
 }
 

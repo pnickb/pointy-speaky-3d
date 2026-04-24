@@ -28,6 +28,7 @@ import TLEFetchModal from './components/TLEFetchModal';
 const LS_SATELLITES = 'ps_satellites';
 const LS_OBSERVER = 'ps_observer';
 const LS_SELECTED = 'ps_selected';
+const LS_DISPLAY_TOGGLES_MIGRATED = 'ps_display_toggles_migrated_v1';
 
 const DEFAULT_OBSERVER: Observer = {
   latitude: 37.7749,
@@ -47,13 +48,22 @@ function loadFromLS<T>(key: string, fallback: T): T {
   }
 }
 
+function withDisplayDefaults(sat: StoredSatellite): StoredSatellite {
+  return {
+    ...sat,
+    showLocation: sat.showLocation === true,
+    showGroundTrack: sat.showGroundTrack === true,
+    showVisibilityCircle: sat.showVisibilityCircle === true,
+  };
+}
+
 type RightTab = 'pointing' | 'passes' | 'skyplot';
 type LeftTab = 'satellites' | 'add' | 'observer';
 
 export default function App() {
   // State
   const [satellites, setSatellites] = useState<StoredSatellite[]>(() =>
-    loadFromLS<StoredSatellite[]>(LS_SATELLITES, [])
+    loadFromLS<StoredSatellite[]>(LS_SATELLITES, []).map(withDisplayDefaults)
   );
   const [selectedId, setSelectedId] = useState<string | null>(() =>
     loadFromLS<string | null>(LS_SELECTED, null)
@@ -82,6 +92,20 @@ export default function App() {
   useEffect(() => {
     localStorage.setItem(LS_SATELLITES, JSON.stringify(satellites));
   }, [satellites]);
+
+  // One-time migration: set all currently saved satellites to display-off defaults.
+  useEffect(() => {
+    if (localStorage.getItem(LS_DISPLAY_TOGGLES_MIGRATED) === '1') return;
+    setSatellites((prev) =>
+      prev.map((sat) => ({
+        ...sat,
+        showLocation: false,
+        showGroundTrack: false,
+        showVisibilityCircle: false,
+      }))
+    );
+    localStorage.setItem(LS_DISPLAY_TOGGLES_MIGRATED, '1');
+  }, []);
 
   useEffect(() => {
     localStorage.setItem(LS_OBSERVER, JSON.stringify(observer));
@@ -181,7 +205,9 @@ export default function App() {
   const handleAddSatellites = (newSats: StoredSatellite[]) => {
     setSatellites((prev) => {
       const existingIds = new Set(prev.map((s) => s.id));
-      const toAdd = newSats.filter((s) => !existingIds.has(s.id));
+      const toAdd = newSats
+        .map(withDisplayDefaults)
+        .filter((s) => !existingIds.has(s.id));
       return [...toAdd, ...prev];
     });
     if (newSats.length === 1) {
@@ -220,9 +246,52 @@ export default function App() {
   const handleImport = (imported: StoredSatellite[]) => {
     setSatellites((prev) => {
       const existingIds = new Set(prev.map((s) => s.id));
-      const newSats = imported.filter((s) => !existingIds.has(s.id));
+      const newSats = imported
+        .map(withDisplayDefaults)
+        .filter((s) => !existingIds.has(s.id));
       return [...newSats, ...prev];
     });
+  };
+
+  const handleToggleLayer = (
+    id: string,
+    layer: 'location' | 'groundTrack' | 'visibilityCircle'
+  ) => {
+    setSatellites((prev) =>
+      prev.map((sat) => {
+        if (sat.id !== id) return sat;
+        if (layer === 'location') {
+          const nextLocation = sat.showLocation !== true;
+          // Location gates track and circle visibility.
+          return {
+            ...sat,
+            showLocation: nextLocation,
+            showGroundTrack: nextLocation ? sat.showGroundTrack === true : false,
+            showVisibilityCircle: nextLocation ? sat.showVisibilityCircle === true : false,
+          };
+        }
+        if (layer === 'groundTrack') {
+          const nextTrack = sat.showGroundTrack !== true;
+          return {
+            ...sat,
+            showGroundTrack: nextTrack,
+            // If turning track on while location is off, force location on.
+            showLocation: nextTrack ? true : sat.showLocation === true,
+          };
+        }
+        const nextCircle = sat.showVisibilityCircle !== true;
+        return {
+          ...sat,
+          showVisibilityCircle: nextCircle,
+          // If turning circle on while location is off, force location on.
+          showLocation: nextCircle ? true : sat.showLocation === true,
+        };
+      })
+    );
+  };
+
+  const handleChangeSatelliteColor = (id: string, color: string) => {
+    setSatellites((prev) => prev.map((sat) => (sat.id === id ? { ...sat, color } : sat)));
   };
 
   const handleSelectSatellite = (id: string) => {
@@ -332,6 +401,8 @@ export default function App() {
                 selectedId={selectedId}
                 onSelect={handleSelectSatellite}
                 onDelete={handleDeleteSatellite}
+                onChangeColor={handleChangeSatelliteColor}
+                onToggleLayer={handleToggleLayer}
                 onExport={handleExport}
                 onImport={handleImport}
               />
@@ -387,7 +458,7 @@ export default function App() {
                 className={`tab ${rightTab === t ? 'active' : ''}`}
                 onClick={() => setRightTab(t)}
               >
-                {t === 'pointing' ? '�� Pointing' : t === 'passes' ? '📅 Passes' : '🌐 Sky'}
+                {t === 'pointing' ? '📡 Pointing' : t === 'passes' ? '📅 Passes' : '🌐 Sky'}
               </button>
             ))}
           </div>

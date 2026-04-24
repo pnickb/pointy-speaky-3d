@@ -78,6 +78,9 @@ export default function SatelliteForm({ onAdd, existing }: Props) {
         tle,
         notes,
         color: colorChoice,
+        showLocation: false,
+        showGroundTrack: false,
+        showVisibilityCircle: false,
         createdAt: new Date().toISOString(),
       };
       onAdd(sat);
@@ -100,6 +103,9 @@ export default function SatelliteForm({ onAdd, existing }: Props) {
         elements,
         notes,
         color: colorChoice,
+        showLocation: false,
+        showGroundTrack: false,
+        showVisibilityCircle: false,
         createdAt: new Date().toISOString(),
       };
       onAdd(sat);
@@ -123,6 +129,9 @@ export default function SatelliteForm({ onAdd, existing }: Props) {
       tle: { line1: preset.tle1, line2: preset.tle2 },
       notes: preset.notes,
       color: preset.color,
+      showLocation: false,
+      showGroundTrack: false,
+      showVisibilityCircle: false,
       createdAt: new Date().toISOString(),
     };
     onAdd(sat);
