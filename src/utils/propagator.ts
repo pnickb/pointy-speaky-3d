@@ -15,6 +15,8 @@ import type {
   StoredSatellite,
 } from '../types/satellite';
 
+const satrecCache = new WeakMap<StoredSatellite, SatRec | null>();
+
 // ─── Physical constants ────────────────────────────────────────────────────────
 const MU = 398600.4418;       // km³/s²  — Earth gravitational parameter
 const RE = 6378.137;          // km      — Earth equatorial radius
@@ -227,20 +229,30 @@ export function inEarthShadow(
 // ─── Public propagation API ───────────────────────────────────────────────────
 
 function satrecFromStoredSatellite(sat: StoredSatellite): SatRec | null {
+  const cached = satrecCache.get(sat);
+  if (cached !== undefined) return cached;
+
   if (sat.type === 'tle' && sat.tle) {
-    return twoline2satrec(sat.tle.line1, sat.tle.line2);
+    const satrec = twoline2satrec(sat.tle.line1, sat.tle.line2);
+    satrecCache.set(sat, satrec);
+    return satrec;
   }
 
   if (sat.type === 'omm' && sat.omm) {
     try {
-      return json2satrec(sat.omm as OMMJsonObjectV3);
+      const satrec = json2satrec(sat.omm as OMMJsonObjectV3);
+      satrecCache.set(sat, satrec);
+      return satrec;
     } catch {
       if (sat.tle) {
-        return twoline2satrec(sat.tle.line1, sat.tle.line2);
+        const satrec = twoline2satrec(sat.tle.line1, sat.tle.line2);
+        satrecCache.set(sat, satrec);
+        return satrec;
       }
     }
   }
 
+  satrecCache.set(sat, null);
   return null;
 }
 

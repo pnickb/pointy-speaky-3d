@@ -1,7 +1,13 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { StoredSatellite } from '../types/satellite';
-import { fetchOrbitByNorad, fetchOrbitGroup } from '../utils/celestrak';
+import {
+  fetchOrbitByNorad,
+  fetchOrbitGroup,
+  fetchRawGroupJson,
+  fetchRawGroupJsonWithStatus,
+  parseOMMJsonEntries,
+} from '../utils/celestrak';
 import { v4 as uuidv4 } from 'uuid';
 
 const COLORS = [
@@ -29,8 +35,21 @@ export default function TLEFetchModal({ onAdd, onClose, existing }: Props) {
   const [loading, setLoading] = useState(false);
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const existingNames = new Set(existing.map((s) => s.name));
+
+  const downloadJsonText = (raw: string, fileName: string) => {
+    const blob = new Blob([raw], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  };
 
   const handleNoradFetch = async () => {
     const id = parseInt(noradId.trim());
@@ -74,13 +93,39 @@ export default function TLEFetchModal({ onAdd, onClose, existing }: Props) {
     setError('');
     setStatus(`Fetching ${groupLabel} group from Celestrak…`);
     try {
-      const entries = await fetchOrbitGroup(groupId);
+      const shouldAutoSaveRaw = groupId === 'starlink' || groupId === 'active';
+      let entries = [] as ReturnType<typeof parseOMMJsonEntries>;
+      let autoSavedFile: string | null = null;
+
+      if (shouldAutoSaveRaw) {
+        const rawResult = await fetchRawGroupJsonWithStatus(groupId);
+
+        if (rawResult.status === 403) {
+          setError(`${groupLabel} is currently rate-limited (HTTP 403). Please upload your saved local JSON file.`);
+          if (confirm('Celestrak returned HTTP 403. Upload your saved local JSON file now?')) {
+            fileInputRef.current?.click();
+          }
+          return;
+        }
+
+        if (rawResult.text) {
+          entries = parseOMMJsonEntries(rawResult.text);
+          const dateStamp = new Date().toISOString().slice(0, 10);
+          autoSavedFile = `${groupId}-${dateStamp}.json`;
+          downloadJsonText(rawResult.text, autoSavedFile);
+        }
+      }
+
+      if (!entries.length) {
+        entries = await fetchOrbitGroup(groupId);
+      }
+
       if (!entries.length) {
         setError('No orbital data returned. Check your internet connection.');
       } else {
-        const newSats: StoredSatellite[] = entries
-          .filter((e) => !existingNames.has(e.name))
-          .slice(0, 50) // safety limit
+        const uniqueEntries = entries.filter((e) => !existingNames.has(e.name));
+        const skippedCount = entries.length - uniqueEntries.length;
+        const newSats: StoredSatellite[] = uniqueEntries
           .map((e, i) => {
             const usingOmm = !!e.omm;
             return {
@@ -96,9 +141,94 @@ export default function TLEFetchModal({ onAdd, onClose, existing }: Props) {
               createdAt: new Date().toISOString(),
             };
           });
+        if (newSats.length === 0) {
+          setStatus(
+            skippedCount > 0
+              ? `${groupLabel} is already fully imported (${skippedCount} duplicates skipped).`
+              : `No new satellites were added from ${groupLabel}.`
+          );
+          return;
+        }
         onAdd(newSats);
-        setStatus(`Added ${newSats.length} satellites from ${groupLabel}.`);
+        setStatus(
+          skippedCount > 0
+            ? `Added ${newSats.length} satellites from ${groupLabel} (${skippedCount} duplicates skipped).${autoSavedFile ? ` Saved ${autoSavedFile}.` : ''}`
+            : `Added ${newSats.length} satellites from ${groupLabel}.${autoSavedFile ? ` Saved ${autoSavedFile}.` : ''}`
+        );
       }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleLoadLocalFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setLoading(true);
+    setError('');
+    setStatus(`Reading ${file.name}…`);
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const text = reader.result as string;
+        const entries = parseOMMJsonEntries(text);
+        if (!entries.length) {
+          setError('No valid OMM entries found in file.');
+          return;
+        }
+        const uniqueEntries = entries.filter((en) => !existingNames.has(en.name));
+        const skipped = entries.length - uniqueEntries.length;
+        const newSats: StoredSatellite[] = uniqueEntries.map((en, i) => ({
+          id: uuidv4(),
+          name: en.name,
+          type: en.omm ? ('omm' as const) : ('tle' as const),
+          omm: en.omm,
+          tle: en.line1 && en.line2 ? { line1: en.line1, line2: en.line2 } : undefined,
+          color: COLORS[(existing.length + i) % COLORS.length],
+          showLocation: false,
+          showGroundTrack: false,
+          showVisibilityCircle: false,
+          createdAt: new Date().toISOString(),
+        }));
+        if (!newSats.length) {
+          setStatus(`All ${skipped} entries already imported.`);
+        } else {
+          onAdd(newSats);
+          setStatus(
+            skipped > 0
+              ? `Added ${newSats.length} satellites from file (${skipped} duplicates skipped).`
+              : `Added ${newSats.length} satellites from ${file.name}.`
+          );
+        }
+      } catch (err) {
+        setError('Parse error: ' + (err instanceof Error ? err.message : String(err)));
+      } finally {
+        setLoading(false);
+        if (fileInputRef.current) fileInputRef.current.value = '';
+      }
+    };
+    reader.onerror = () => {
+      setError('Failed to read file.');
+      setLoading(false);
+    };
+    reader.readAsText(file);
+  };
+
+  const handleSaveStarlinkJson = async () => {
+    setLoading(true);
+    setError('');
+    setStatus('Fetching Starlink group from Celestrak…');
+    try {
+      const raw = await fetchRawGroupJson('starlink');
+      if (!raw) {
+        setError('No data returned. Try changing your IP/VPN and retry.');
+        return;
+      }
+      downloadJsonText(raw, 'starlink-dev.json');
+      const count = (raw.match(/OBJECT_NAME/g) ?? []).length;
+      setStatus(`Downloaded starlink-dev.json (${count} satellites).`);
+    } catch (e) {
+      setError('Download failed: ' + (e instanceof Error ? e.message : String(e)));
     } finally {
       setLoading(false);
     }
@@ -161,6 +291,37 @@ export default function TLEFetchModal({ onAdd, onClose, existing }: Props) {
               </button>
             ))}
           </div>
+        </div>
+
+        {/* Dev: download raw Starlink JSON */}
+        <div className="mb-4 border-t border-slate-700/50 pt-3">
+          <div className="text-xs text-slate-500 mb-2">
+            Dev tools — saves raw data locally (not added to app):
+          </div>
+          <button
+            className="btn-secondary text-xs py-1 w-full"
+            disabled={loading}
+            onClick={handleSaveStarlinkJson}
+          >
+            {loading ? '…' : '⬇ Save Starlink JSON to file'}
+          </button>
+          <div className="text-[10px] text-slate-600 mt-1">
+            Celestrak rate-limits this group. Change your IP/VPN if it fails.
+          </div>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".json"
+            className="hidden"
+            onChange={handleLoadLocalFile}
+          />
+          <button
+            className="btn-secondary text-xs py-1 w-full mt-1"
+            disabled={loading}
+            onClick={() => fileInputRef.current?.click()}
+          >
+            {loading ? '…' : '📂 Load local JSON into app'}
+          </button>
         </div>
 
         {/* Status / error */}

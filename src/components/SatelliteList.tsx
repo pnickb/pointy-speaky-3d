@@ -80,7 +80,7 @@ interface ContextMenu {
   id: string;
 }
 
-export default function SatelliteList({
+function SatelliteList({
   satellites,
   groups,
   selectedId,
@@ -108,6 +108,7 @@ export default function SatelliteList({
   const [creatingGroupName, setCreatingGroupName] = React.useState(false);
   const [pendingGroupIds, setPendingGroupIds] = React.useState<string[]>([]);
   const [groupNameInput, setGroupNameInput] = React.useState('');
+  const [search, setSearch] = React.useState('');
 
   React.useEffect(() => {
     const onDocMouseDown = (event: MouseEvent) => {
@@ -154,6 +155,9 @@ export default function SatelliteList({
     [groups]
   );
 
+  const allSatelliteIds = React.useMemo(() => satellites.map((sat) => sat.id), [satellites]);
+  const allSelected = satellites.length > 0 && multiSelected.length === satellites.length;
+
   // Flat ordered list of visible satellite IDs for shift-click range selection
   const flatDisplayOrder = React.useMemo(() => {
     const order: string[] = [];
@@ -169,6 +173,9 @@ export default function SatelliteList({
     }
     return order;
   }, [groups, satellites, groupedIds]);
+
+  // Cap how many ungrouped rows we render at once to avoid a huge DOM.
+  const MAX_VISIBLE = 200;
 
   const handleSatClick = (e: React.MouseEvent, satId: string) => {
     if (e.shiftKey && lastClickedId) {
@@ -332,23 +339,6 @@ export default function SatelliteList({
               <span className="text-[10px] text-slate-500 truncate">{sat.notes}</span>
             )}
           </div>
-          <div className="flex items-center gap-2 mt-1 text-[10px] text-slate-400">
-            <LayerSwitch
-              label="Loc"
-              enabled={sat.showLocation === true}
-              onToggle={() => handleLayerToggle(sat, 'location')}
-            />
-            <LayerSwitch
-              label="Track"
-              enabled={sat.showGroundTrack === true}
-              onToggle={() => handleLayerToggle(sat, 'groundTrack')}
-            />
-            <LayerSwitch
-              label="Circle"
-              enabled={sat.showVisibilityCircle === true}
-              onToggle={() => handleLayerToggle(sat, 'visibilityCircle')}
-            />
-          </div>
         </div>
 
         <div className="flex items-center gap-1 flex-shrink-0">
@@ -390,6 +380,27 @@ export default function SatelliteList({
           <span className="badge bg-cyan-900/40 text-cyan-400">{satellites.length}</span>
         </div>
         <div className="flex gap-1 mt-2">
+          <button
+            className="btn-secondary text-xs flex-1 py-1"
+            onClick={() => {
+              setMultiSelected(allSatelliteIds);
+              if (allSatelliteIds.length > 0) {
+                setLastClickedId(allSatelliteIds[allSatelliteIds.length - 1]);
+              }
+            }}
+            disabled={satellites.length === 0 || allSelected}
+          >
+            Select all
+          </button>
+          <button
+            className="btn-secondary text-xs flex-1 py-1"
+            onClick={() => setMultiSelected([])}
+            disabled={multiSelected.length === 0}
+          >
+            Clear selected
+          </button>
+        </div>
+        <div className="flex gap-1 mt-2">
           <button className="btn-secondary text-xs flex-1 py-1" onClick={onExport}>
             ↓ Export
           </button>
@@ -404,6 +415,16 @@ export default function SatelliteList({
             onChange={handleFileChange}
           />
         </div>
+        {satellites.length > 0 && (
+          <div className="mt-2">
+            <input
+              className="dark-input w-full text-xs"
+              placeholder={`Search ${satellites.length} satellites…`}
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+          </div>
+        )}
       </div>
 
       {/* Multi-selection bulk actions bar */}
@@ -518,11 +539,24 @@ export default function SatelliteList({
                   <div
                     className="group flex items-center gap-2 px-3 py-1.5 bg-slate-800/60 cursor-pointer select-none hover:bg-slate-800/80"
                     onContextMenu={(e) => handleGroupContextMenu(e, group.id)}
-                    onClick={() => onToggleGroupCollapse(group.id)}
+                    onClick={() => {
+                      const memberIds = members.map((m) => m.id);
+                      setMultiSelected(memberIds);
+                      if (memberIds.length > 0)
+                        setLastClickedId(memberIds[memberIds.length - 1]);
+                    }}
                   >
-                    <span className="text-slate-400 text-[10px] w-3 leading-none flex-shrink-0">
+                    <button
+                      type="button"
+                      className="text-slate-400 text-[10px] w-3 leading-none flex-shrink-0 hover:text-slate-200 focus:outline-none"
+                      title={group.collapsed ? 'Expand group' : 'Collapse group'}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onToggleGroupCollapse(group.id);
+                      }}
+                    >
                       {group.collapsed ? '▶' : '▼'}
-                    </span>
+                    </button>
 
                     {renamingGroupId === group.id ? (
                       <input
@@ -574,10 +608,25 @@ export default function SatelliteList({
               );
             })}
 
-            {/* Ungrouped satellites */}
-            {satellites
-              .filter((s) => !groupedIds.has(s.id))
+            {/* Ungrouped satellites – capped and searchable */}
+            {(search.trim()
+              ? satellites.filter(
+                  (s) =>
+                    !groupedIds.has(s.id) &&
+                    s.name.toLowerCase().includes(search.toLowerCase())
+                )
+              : satellites.filter((s) => !groupedIds.has(s.id))
+            )
+              .slice(0, MAX_VISIBLE)
               .map((sat) => renderSatRow(sat))}
+            {!search.trim() &&
+              satellites.filter((s) => !groupedIds.has(s.id)).length > MAX_VISIBLE && (
+                <div className="text-center text-[10px] text-slate-500 py-2 px-3 border-t border-cyan-900/20">
+                  Showing {MAX_VISIBLE} of{' '}
+                  {satellites.filter((s) => !groupedIds.has(s.id)).length} — use the search box
+                  above to filter
+                </div>
+              )}
           </>
         )}
       </div>
@@ -585,7 +634,7 @@ export default function SatelliteList({
       {/* Context menu */}
       {contextMenu && (
         <div
-          className="fixed z-50 glass-panel rounded-md py-1 min-w-[160px] shadow-xl"
+          className="fixed z-[6000] glass-panel rounded-md py-1 min-w-[160px] shadow-xl"
           style={{
             left: contextMenu.x,
             top: contextMenu.y,
@@ -674,3 +723,5 @@ export default function SatelliteList({
     </div>
   );
 }
+
+export default React.memo(SatelliteList);

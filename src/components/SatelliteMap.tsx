@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { memo, useEffect, useRef } from 'react';
 import {
   MapContainer,
   TileLayer,
@@ -10,7 +10,8 @@ import {
 } from 'react-leaflet';
 import L from 'leaflet';
 import type { StoredSatellite, Observer, GroundTrackPoint } from '../types/satellite';
-import { getSatellitePosition, splitGroundTrack } from '../utils/propagator';
+import { splitGroundTrack } from '../utils/propagator';
+import SatelliteCanvasLayer from './SatelliteCanvasLayer';
 
 // Fix Leaflet default icon path issue with Vite
 delete (L.Icon.Default.prototype as unknown as Record<string, unknown>)._getIconUrl;
@@ -26,6 +27,7 @@ interface Props {
   observer: Observer;
   groundTracks: Record<string, GroundTrackPoint[]>;
   currentPositions: Record<string, { lat: number; lon: number; alt: number }>;
+  onSelect?: (id: string) => void;
 }
 
 function makeSatIcon(color: string, selected: boolean) {
@@ -87,12 +89,13 @@ function MapController({
   return null;
 }
 
-export default function SatelliteMap({
+function SatelliteMap({
   satellites,
   selectedId,
   observer,
   groundTracks,
   currentPositions,
+  onSelect,
 }: Props) {
   const selectedPos = selectedId ? currentPositions[selectedId] : null;
   const selectedSat = selectedId ? satellites.find((sat) => sat.id === selectedId) ?? null : null;
@@ -129,73 +132,70 @@ export default function SatelliteMap({
         </Tooltip>
       </Marker>
 
-      {/* Per-satellite ground track and position */}
-      {satellites.map((sat) => {
-        const track = groundTracks[sat.id] || [];
-        const pos = currentPositions[sat.id];
-        const isSelected = sat.id === selectedId;
-        const segments = splitGroundTrack(track);
+      {/* Canvas-based fast dot renderer — replaces per-satellite DOM Markers */}
+      <SatelliteCanvasLayer
+        satellites={satellites}
+        positions={currentPositions}
+        selectedId={selectedId}
+        onSelect={onSelect}
+      />
 
-        // Satellite footprint radius (km) → visibility circle
-        const footprintRadius = pos
-          ? Math.sqrt(
-              Math.max(0, (6378 + pos.alt) ** 2 - 6378 ** 2)
-            ) * 1000 // meters
-          : 0;
+      {/* Ground tracks — only rendered for satellites that have the layer enabled */}
+      {satellites
+        .filter((s) => s.showGroundTrack === true)
+        .map((sat) => {
+          const track = groundTracks[sat.id] || [];
+          const isSelected = sat.id === selectedId;
+          const segments = splitGroundTrack(track);
+          return segments.map((seg, i) => (
+            <Polyline
+              key={`track-${sat.id}-${i}`}
+              positions={seg.map((p) => [p.lat, p.lon] as [number, number])}
+              color={sat.color}
+              weight={isSelected ? 2 : 1}
+              opacity={isSelected ? 0.85 : 0.45}
+              dashArray={isSelected ? undefined : '4 4'}
+            />
+          ));
+        })}
 
-        return (
-          <React.Fragment key={sat.id}>
-            {/* Ground track segments */}
-            {sat.showGroundTrack !== false && segments.map((seg, i) => (
-              <Polyline
-                key={`track-${sat.id}-${i}-${isSelected ? 'selected' : 'unselected'}`}
-                positions={seg.map((p) => [p.lat, p.lon])}
-                color={sat.color}
-                weight={isSelected ? 2 : 1}
-                opacity={isSelected ? 0.85 : 0.45}
-                dashArray={isSelected ? undefined : '4 4'}
-              />
-            ))}
+      {/* Visibility circles — only for satellites that have the layer enabled */}
+      {satellites
+        .filter((s) => s.showVisibilityCircle === true)
+        .map((sat) => {
+          const pos = currentPositions[sat.id];
+          if (!pos) return null;
+          const footprintRadius =
+            Math.sqrt(Math.max(0, (6378 + pos.alt) ** 2 - 6378 ** 2)) * 1000;
+          return (
+            <Circle
+              key={`circle-${sat.id}`}
+              center={[pos.lat, pos.lon]}
+              radius={footprintRadius}
+              color={sat.color}
+              weight={1}
+              opacity={0.5}
+              fillOpacity={0.05}
+            />
+          );
+        })}
 
-            {/* Footprint circle */}
-            {pos && sat.showVisibilityCircle !== false && footprintRadius > 0 && (
-              <Circle
-                center={[pos.lat, pos.lon]}
-                radius={footprintRadius}
-                color={sat.color}
-                weight={1}
-                opacity={0.5}
-                fillOpacity={0.05}
-              />
-            )}
-
-            {/* Current position marker */}
-            {pos && sat.showLocation !== false && (
-              <Marker
-                position={[pos.lat, pos.lon]}
-                icon={makeSatIcon(sat.color, isSelected)}
-                zIndexOffset={isSelected ? 1000 : 0}
-              >
-                <Tooltip direction="top">
-                  <span
-                    style={{
-                      fontFamily: 'JetBrains Mono, monospace',
-                      fontSize: 11,
-                      color: sat.color,
-                    }}
-                  >
-                    🛰 {sat.name}
-                    <br />
-                    {pos.lat.toFixed(2)}°, {pos.lon.toFixed(2)}°
-                    <br />
-                    Alt: {pos.alt.toFixed(0)} km
-                  </span>
-                </Tooltip>
-              </Marker>
-            )}
-          </React.Fragment>
-        );
-      })}
+      {/* Single DOM Marker only for the selected satellite — provides tooltip */}
+      {selectedSat && selectedPos && selectedSat.showLocation === true && (
+        <Marker
+          position={[selectedPos.lat, selectedPos.lon]}
+          icon={makeSatIcon(selectedSat.color, true)}
+          zIndexOffset={1000}
+        >
+          <Tooltip direction="top" permanent={false}>
+            <span style={{ fontFamily: 'JetBrains Mono, monospace', fontSize: 11, color: selectedSat.color }}>
+              🛰 {selectedSat.name}<br />
+              {selectedPos.lat.toFixed(2)}°, {selectedPos.lon.toFixed(2)}°<br />
+              Alt: {selectedPos.alt.toFixed(0)} km
+            </span>
+          </Tooltip>
+        </Marker>
+      )}
 
       <MapController
         selectedId={selectedId}
@@ -205,3 +205,5 @@ export default function SatelliteMap({
     </MapContainer>
   );
 }
+
+export default memo(SatelliteMap);

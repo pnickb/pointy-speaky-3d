@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useRef, useMemo, startTransition } from 'react';
 import type {
   StoredSatellite,
   SatelliteGroup,
@@ -9,7 +9,6 @@ import type {
 } from './types/satellite';
 import {
   getSatelliteEci,
-  getSatellitePosition,
   getLookAngles,
   computeGroundTrack,
   inEarthShadow,
@@ -93,9 +92,35 @@ export default function App() {
   // Track which satellites have had their tracks computed
   const tracksComputedRef = useRef<Set<string>>(new Set());
 
+  const selectedSat = useMemo(
+    () => satellites.find((sat) => sat.id === selectedId) ?? null,
+    [satellites, selectedId]
+  );
+
+  const activePositionSatelliteIds = useMemo(() => {
+    const ids = new Set<string>();
+    if (selectedId) ids.add(selectedId);
+    for (const sat of satellites) {
+      if (sat.showLocation === true || sat.showVisibilityCircle === true) {
+        ids.add(sat.id);
+      }
+    }
+    return [...ids];
+  }, [satellites, selectedId]);
+
+  // ─── Propagation worker references ─────────────────────────────────────────
+  const workerRef = useRef<Worker | null>(null);
+  const requestIdRef = useRef(0);
+  const pendingRequestRef = useRef<number | null>(null);
+
   // ─── Persist to localStorage ────────────────────────────────────────────────
   useEffect(() => {
-    localStorage.setItem(LS_SATELLITES, JSON.stringify(satellites));
+    try {
+      localStorage.setItem(LS_SATELLITES, JSON.stringify(satellites));
+    } catch {
+      // QuotaExceededError — list is too large to persist (e.g. dev load of
+      // Starlink group). Data remains in memory for this session only.
+    }
   }, [satellites]);
 
   // One-time migration: set all currently saved satellites to display-off defaults.
@@ -131,16 +156,15 @@ export default function App() {
     return () => clearInterval(timer);
   }, []);
 
-  // ─── Compute ground tracks when satellites change ───────────────────────────
+  // ─── Compute ground tracks only when the layer is actually enabled ─────────
   useEffect(() => {
     satellites.forEach((sat) => {
-      if (!tracksComputedRef.current.has(sat.id)) {
-        tracksComputedRef.current.add(sat.id);
-        setTimeout(() => {
-          const track = computeGroundTrack(sat, new Date(), 3);
-          setGroundTracks((prev) => ({ ...prev, [sat.id]: track }));
-        }, 0);
-      }
+      if (sat.showGroundTrack !== true || tracksComputedRef.current.has(sat.id)) return;
+      tracksComputedRef.current.add(sat.id);
+      setTimeout(() => {
+        const track = computeGroundTrack(sat, new Date(), 3);
+        setGroundTracks((prev) => ({ ...prev, [sat.id]: track }));
+      }, 0);
     });
     // Cleanup removed satellites
     const ids = new Set(satellites.map((s) => s.id));
@@ -149,23 +173,59 @@ export default function App() {
     });
   }, [satellites]);
 
-  // ─── Update current positions every tick ────────────────────────────────────
+  // ─── Propagation worker: initialize once ────────────────────────────────────
   useEffect(() => {
-    const newPos: typeof currentPositions = {};
-    satellites.forEach((sat) => {
-      const pos = getSatellitePosition(sat, now);
-      if (pos) {
-        newPos[sat.id] = {
-          lat: pos.latitude,
-          lon: pos.longitude,
-          alt: pos.altitude,
-          velocity: pos.velocity,
-          inShadow: pos.inShadow,
-        };
+    const worker = new Worker(
+      new URL('./workers/propagation.worker.ts', import.meta.url),
+      { type: 'module' }
+    );
+    worker.onmessage = (e: MessageEvent) => {
+      const msg = e.data as {
+        type: string;
+        requestId: number;
+        results: Array<{ id: string; lat: number; lon: number; alt: number; velocity: number; inShadow: boolean }>;
+      };
+      if (msg.type === 'POSITIONS' && msg.requestId === pendingRequestRef.current) {
+        pendingRequestRef.current = null;
+        const map: Record<string, { lat: number; lon: number; alt: number; velocity: number; inShadow: boolean }> = {};
+        for (const r of msg.results) map[r.id] = r;
+        startTransition(() => setCurrentPositions(map));
       }
-    });
-    setCurrentPositions(newPos);
-  }, [now, satellites]);
+    };
+    workerRef.current = worker;
+    return () => worker.terminate();
+  }, []);
+
+  // ─── Sync satellite catalog to worker whenever it changes ────────────────────
+  useEffect(() => {
+    workerRef.current?.postMessage({ type: 'LOAD_CATALOG', satellites });
+  }, [satellites]);
+
+  // ─── Adaptive position ticker: rate scales with catalog size ─────────────────
+  // 1 s for ≤100 sats, 2 s for ≤1 000, 5 s for >1 000.
+  useEffect(() => {
+    if (activePositionSatelliteIds.length === 0) {
+      setCurrentPositions((prev) => (Object.keys(prev).length === 0 ? prev : {}));
+      pendingRequestRef.current = null;
+      return;
+    }
+
+    const activeCount = activePositionSatelliteIds.length;
+    const rate = activeCount > 1000 ? 5000 : activeCount > 100 ? 2000 : 1000;
+    const computePositions = () => {
+      const id = ++requestIdRef.current;
+      pendingRequestRef.current = id;
+      workerRef.current?.postMessage({
+        type: 'COMPUTE_POSITIONS',
+        time: Date.now(),
+        requestId: id,
+        satelliteIds: activePositionSatelliteIds,
+      });
+    };
+    computePositions();
+    const timer = setInterval(computePositions, rate);
+    return () => clearInterval(timer);
+  }, [activePositionSatelliteIds]);
 
   // ─── Update look angles for selected satellite ───────────────────────────────
   useEffect(() => {
@@ -173,19 +233,18 @@ export default function App() {
       setCurrentLookAngles(null);
       return;
     }
-    const sat = satellites.find((s) => s.id === selectedId);
-    if (!sat) {
+    if (!selectedSat) {
       setCurrentLookAngles(null);
       return;
     }
-    const eci = getSatelliteEci(sat, now);
+    const eci = getSatelliteEci(selectedSat, now);
     if (!eci) {
       setCurrentLookAngles(null);
       return;
     }
     const look = getLookAngles(eci, observer, now);
     setCurrentLookAngles(look);
-  }, [now, selectedId, satellites, observer]);
+  }, [now, selectedId, selectedSat, observer]);
 
   // ─── Predict passes when selected satellite or observer changes ──────────────
   const computePasses = useCallback(() => {
@@ -193,25 +252,24 @@ export default function App() {
       setPasses([]);
       return;
     }
-    const sat = satellites.find((s) => s.id === selectedId);
-    if (!sat) {
+    if (!selectedSat) {
       setPasses([]);
       return;
     }
     setPassesLoading(true);
     setTimeout(() => {
-      const result = predictPasses(sat, observer, new Date(), 24, 10);
+      const result = predictPasses(selectedSat, observer, new Date(), 24, 10);
       setPasses(result);
       setPassesLoading(false);
     }, 50);
-  }, [selectedId, satellites, observer]);
+  }, [selectedId, selectedSat, observer]);
 
   useEffect(() => {
     computePasses();
   }, [computePasses]);
 
   // ─── Handlers ───────────────────────────────────────────────────────────────
-  const handleAddSatellites = (newSats: StoredSatellite[]) => {
+  const handleAddSatellites = useCallback((newSats: StoredSatellite[]) => {
     setSatellites((prev) => {
       const existingIds = new Set(prev.map((s) => s.id));
       const toAdd = newSats
@@ -223,13 +281,13 @@ export default function App() {
       setSelectedId(newSats[0].id);
       setLeftTab('satellites');
     }
-  };
+  }, []);
 
-  const handleAddSatellite = (sat: StoredSatellite) => {
+  const handleAddSatellite = useCallback((sat: StoredSatellite) => {
     handleAddSatellites([sat]);
-  };
+  }, [handleAddSatellites]);
 
-  const handleDeleteSatellite = (id: string) => {
+  const handleDeleteSatellite = useCallback((id: string) => {
     setSatellites((prev) => prev.filter((s) => s.id !== id));
     if (selectedId === id) setSelectedId(null);
     tracksComputedRef.current.delete(id);
@@ -244,9 +302,9 @@ export default function App() {
         .map((g) => ({ ...g, satelliteIds: g.satelliteIds.filter((sid) => sid !== id) }))
         .filter((g) => g.satelliteIds.length > 0)
     );
-  };
+  }, [selectedId]);
 
-  const handleExport = () => {
+  const handleExport = useCallback(() => {
     const blob = new Blob([JSON.stringify(satellites, null, 2)], {
       type: 'application/json',
     });
@@ -256,9 +314,9 @@ export default function App() {
     a.download = `satellites-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
-  };
+  }, [satellites]);
 
-  const handleImport = (imported: StoredSatellite[]) => {
+  const handleImport = useCallback((imported: StoredSatellite[]) => {
     setSatellites((prev) => {
       const existingIds = new Set(prev.map((s) => s.id));
       const newSats = imported
@@ -266,9 +324,9 @@ export default function App() {
         .filter((s) => !existingIds.has(s.id));
       return [...newSats, ...prev];
     });
-  };
+  }, []);
 
-  const handleToggleLayer = (
+  const handleToggleLayer = useCallback((
     id: string,
     layer: 'location' | 'groundTrack' | 'visibilityCircle'
   ) => {
@@ -303,19 +361,19 @@ export default function App() {
         };
       })
     );
-  };
+  }, []);
 
-  const handleChangeSatelliteColor = (id: string, color: string) => {
+  const handleChangeSatelliteColor = useCallback((id: string, color: string) => {
     setSatellites((prev) => prev.map((sat) => (sat.id === id ? { ...sat, color } : sat)));
-  };
+  }, []);
 
-  const handleSelectSatellite = (id: string) => {
+  const handleSelectSatellite = useCallback((id: string) => {
     setSelectedId((prev) => (prev === id ? null : id));
     setRightTab('pointing');
-  };
+  }, []);
 
   // ─── Group handlers ──────────────────────────────────────────────────────────
-  const handleCreateGroup = (name: string, satelliteIds: string[]) => {
+  const handleCreateGroup = useCallback((name: string, satelliteIds: string[]) => {
     const group: SatelliteGroup = {
       id: crypto.randomUUID(),
       name,
@@ -323,23 +381,23 @@ export default function App() {
       collapsed: false,
     };
     setGroups((prev) => [...prev, group]);
-  };
+  }, []);
 
-  const handleDeleteGroup = (groupId: string) => {
+  const handleDeleteGroup = useCallback((groupId: string) => {
     setGroups((prev) => prev.filter((g) => g.id !== groupId));
-  };
+  }, []);
 
-  const handleToggleGroupCollapse = (groupId: string) => {
+  const handleToggleGroupCollapse = useCallback((groupId: string) => {
     setGroups((prev) =>
       prev.map((g) => (g.id === groupId ? { ...g, collapsed: !g.collapsed } : g))
     );
-  };
+  }, []);
 
-  const handleRenameGroup = (groupId: string, name: string) => {
+  const handleRenameGroup = useCallback((groupId: string, name: string) => {
     setGroups((prev) => prev.map((g) => (g.id === groupId ? { ...g, name } : g)));
-  };
+  }, []);
 
-  const handleRemoveSatelliteFromGroup = (groupId: string, satId: string) => {
+  const handleRemoveSatelliteFromGroup = useCallback((groupId: string, satId: string) => {
     setGroups((prev) =>
       prev
         .map((g) =>
@@ -347,17 +405,18 @@ export default function App() {
         )
         .filter((g) => g.satelliteIds.length > 0)
     );
-  };
+  }, []);
 
   // ─── Bulk layer toggle ───────────────────────────────────────────────────────
-  const handleBulkToggleLayer = (
+  const handleBulkToggleLayer = useCallback((
     ids: string[],
     layer: 'location' | 'groundTrack' | 'visibilityCircle',
     value: boolean
   ) => {
+    const idSet = new Set(ids);
     setSatellites((prev) =>
       prev.map((sat) => {
-        if (!ids.includes(sat.id)) return sat;
+        if (!idSet.has(sat.id)) return sat;
         if (layer === 'location') {
           return {
             ...sat,
@@ -380,9 +439,8 @@ export default function App() {
         };
       })
     );
-  };
+  }, []);
 
-  const selectedSat = satellites.find((s) => s.id === selectedId) ?? null;
   const selPos = selectedId ? currentPositions[selectedId] : null;
 
   // Is the selected satellite currently visually observable?
@@ -514,6 +572,7 @@ export default function App() {
             observer={observer}
             groundTracks={groundTracks}
             currentPositions={currentPositions}
+            onSelect={handleSelectSatellite}
           />
 
           {/* Map overlay hints */}
@@ -562,6 +621,8 @@ export default function App() {
                 position={selPos ?? null}
                 radioFrequency={observer.radioFrequency}
                 isVisible={isCurrentlyVisible}
+                selectedSat={selectedSat}
+                onToggleLayer={handleToggleLayer}
               />
             )}
             {rightTab === 'passes' && (

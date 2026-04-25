@@ -1,5 +1,5 @@
 import React from 'react';
-import type { LookAngles } from '../types/satellite';
+import type { LookAngles, StoredSatellite } from '../types/satellite';
 import { dopplerShift } from '../utils/propagator';
 
 interface Props {
@@ -9,6 +9,8 @@ interface Props {
   position: { lat: number; lon: number; alt: number; velocity: number; inShadow: boolean } | null;
   radioFrequency: number;
   isVisible: boolean;
+  selectedSat?: StoredSatellite | null;
+  onToggleLayer?: (id: string, layer: 'location' | 'groundTrack' | 'visibilityCircle') => void;
 }
 
 function CompassRose({ azimuth, elevation }: { azimuth: number; elevation: number }) {
@@ -131,6 +133,8 @@ export default function PointingInfo({
   position,
   radioFrequency,
   isVisible,
+  selectedSat,
+  onToggleLayer,
 }: Props) {
   if (!lookAngles || !position) {
     return (
@@ -147,6 +151,35 @@ export default function PointingInfo({
   const compassLabel = (az: number) => {
     const dirs = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
     return dirs[Math.round(az / 22.5) % 16];
+  };
+
+  const LayerToggle = ({ layer, label }: { layer: 'location' | 'groundTrack' | 'visibilityCircle'; label: string }) => {
+    const enabled =
+      layer === 'location'
+        ? selectedSat?.showLocation === true
+        : layer === 'groundTrack'
+        ? selectedSat?.showGroundTrack === true
+        : selectedSat?.showVisibilityCircle === true;
+    return (
+      <button
+        type="button"
+        className="flex items-center gap-1 cursor-pointer"
+        onClick={() => selectedSat && onToggleLayer && onToggleLayer(selectedSat.id, layer)}
+      >
+        <span className="text-[10px] text-slate-400">{label}</span>
+        <span
+          className={`relative inline-flex h-3.5 w-6 items-center rounded-full transition-colors ${
+            enabled ? 'bg-cyan-500/70' : 'bg-slate-700'
+          }`}
+        >
+          <span
+            className={`inline-block h-2.5 w-2.5 transform rounded-full bg-white transition-transform ${
+              enabled ? 'translate-x-3' : 'translate-x-0.5'
+            }`}
+          />
+        </span>
+      </button>
+    );
   };
 
   return (
@@ -169,6 +202,16 @@ export default function PointingInfo({
           )}
         </div>
       </div>
+
+      {/* Layer toggles for selected satellite */}
+      {selectedSat && onToggleLayer && (
+        <div className="flex items-center gap-3 border border-cyan-900/20 rounded-lg px-3 py-2">
+          <span className="text-[10px] text-slate-400 uppercase tracking-wider mr-1">Display</span>
+          <LayerToggle layer="location" label="Loc" />
+          <LayerToggle layer="groundTrack" label="Track" />
+          <LayerToggle layer="visibilityCircle" label="Circle" />
+        </div>
+      )}
 
       {/* Compass + elevation */}
       <div className="flex items-center gap-3">

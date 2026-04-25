@@ -13,8 +13,18 @@ export interface OrbitEntry {
   line2?: string;
 }
 
+export interface RawGroupJsonResult {
+  text: string | null;
+  status: number | null;
+  rateLimited: boolean;
+}
+
 const CELESTRAK_BASE = 'https://celestrak.org/NORAD/elements/gp.php';
 const CORS_PROXY = 'https://api.allorigins.win/raw?url=';
+
+function isCelestrakRateLimitMessage(text: string): boolean {
+  return /GP data has not updated since your last successful/i.test(text);
+}
 
 async function fetchTextWithFallback(url: string, timeoutMs: number): Promise<string | null> {
   const urls = [
@@ -27,7 +37,10 @@ async function fetchTextWithFallback(url: string, timeoutMs: number): Promise<st
       const resp = await fetch(attemptUrl, { signal: AbortSignal.timeout(timeoutMs) });
       if (!resp.ok) continue;
       const text = await resp.text();
-      if (text.trim().length > 0) return text;
+      const trimmed = text.trim();
+      if (trimmed.length === 0) continue;
+      if (isCelestrakRateLimitMessage(trimmed)) continue;
+      return text;
     } catch {
       // Try the next endpoint if this one fails (e.g. CORS, timeout, network).
     }
@@ -48,6 +61,10 @@ function toNumber(value: unknown): number | undefined {
 /**
  * Parse CelesTrak OMM JSON into a normalized structure.
  */
+export function parseOMMJsonEntries(text: string): OrbitEntry[] {
+  return parseOMMJson(text);
+}
+
 function parseOMMJson(text: string): OrbitEntry[] {
   try {
     const parsed = JSON.parse(text) as unknown;
@@ -200,4 +217,34 @@ function mergeOmmWithTleByName(ommEntries: OrbitEntry[], tleEntries: OrbitEntry[
       line2: tleMatch?.line2,
     };
   });
+}
+
+/**
+ * Fetch the raw OMM JSON text for a group without parsing or storing it.
+ * Used for downloading the data locally as a dev fixture file.
+ * Only attempts the direct Celestrak URL (no CORS proxy) so the browser
+ * handles the request directly — the caller is responsible for VPN/IP rotation.
+ */
+export async function fetchRawGroupJson(group: string): Promise<string | null> {
+  const result = await fetchRawGroupJsonWithStatus(group);
+  return result.text;
+}
+
+export async function fetchRawGroupJsonWithStatus(group: string): Promise<RawGroupJsonResult> {
+  const url = `${CELESTRAK_BASE}?GROUP=${group}&FORMAT=JSON`;
+  try {
+    const resp = await fetch(url, { signal: AbortSignal.timeout(30000) });
+    if (!resp.ok) {
+      return { text: null, status: resp.status, rateLimited: false };
+    }
+    const text = await resp.text();
+    const trimmed = text.trim();
+    if (!trimmed) return { text: null, status: resp.status, rateLimited: false };
+    if (isCelestrakRateLimitMessage(trimmed)) {
+      return { text: null, status: resp.status, rateLimited: true };
+    }
+    return { text, status: resp.status, rateLimited: false };
+  } catch {
+    return { text: null, status: null, rateLimited: false };
+  }
 }
