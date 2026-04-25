@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import type {
   StoredSatellite,
+  SatelliteGroup,
   Observer,
   SatellitePass,
   GroundTrackPoint,
@@ -28,6 +29,7 @@ import TLEFetchModal from './components/TLEFetchModal';
 const LS_SATELLITES = 'ps_satellites';
 const LS_OBSERVER = 'ps_observer';
 const LS_SELECTED = 'ps_selected';
+const LS_GROUPS = 'ps_groups';
 const LS_DISPLAY_TOGGLES_MIGRATED = 'ps_display_toggles_migrated_v1';
 
 const DEFAULT_OBSERVER: Observer = {
@@ -67,6 +69,9 @@ export default function App() {
   );
   const [selectedId, setSelectedId] = useState<string | null>(() =>
     loadFromLS<string | null>(LS_SELECTED, null)
+  );
+  const [groups, setGroups] = useState<SatelliteGroup[]>(() =>
+    loadFromLS<SatelliteGroup[]>(LS_GROUPS, [])
   );
   const [observer, setObserver] = useState<Observer>(() =>
     loadFromLS<Observer>(LS_OBSERVER, DEFAULT_OBSERVER)
@@ -110,6 +115,10 @@ export default function App() {
   useEffect(() => {
     localStorage.setItem(LS_OBSERVER, JSON.stringify(observer));
   }, [observer]);
+
+  useEffect(() => {
+    localStorage.setItem(LS_GROUPS, JSON.stringify(groups));
+  }, [groups]);
 
   useEffect(() => {
     if (selectedId) localStorage.setItem(LS_SELECTED, JSON.stringify(selectedId));
@@ -229,6 +238,12 @@ export default function App() {
       delete next[id];
       return next;
     });
+    // Remove satellite from any groups it belongs to; drop empty groups
+    setGroups((prev) =>
+      prev
+        .map((g) => ({ ...g, satelliteIds: g.satelliteIds.filter((sid) => sid !== id) }))
+        .filter((g) => g.satelliteIds.length > 0)
+    );
   };
 
   const handleExport = () => {
@@ -299,6 +314,74 @@ export default function App() {
     setRightTab('pointing');
   };
 
+  // ─── Group handlers ──────────────────────────────────────────────────────────
+  const handleCreateGroup = (name: string, satelliteIds: string[]) => {
+    const group: SatelliteGroup = {
+      id: crypto.randomUUID(),
+      name,
+      satelliteIds,
+      collapsed: false,
+    };
+    setGroups((prev) => [...prev, group]);
+  };
+
+  const handleDeleteGroup = (groupId: string) => {
+    setGroups((prev) => prev.filter((g) => g.id !== groupId));
+  };
+
+  const handleToggleGroupCollapse = (groupId: string) => {
+    setGroups((prev) =>
+      prev.map((g) => (g.id === groupId ? { ...g, collapsed: !g.collapsed } : g))
+    );
+  };
+
+  const handleRenameGroup = (groupId: string, name: string) => {
+    setGroups((prev) => prev.map((g) => (g.id === groupId ? { ...g, name } : g)));
+  };
+
+  const handleRemoveSatelliteFromGroup = (groupId: string, satId: string) => {
+    setGroups((prev) =>
+      prev
+        .map((g) =>
+          g.id === groupId ? { ...g, satelliteIds: g.satelliteIds.filter((id) => id !== satId) } : g
+        )
+        .filter((g) => g.satelliteIds.length > 0)
+    );
+  };
+
+  // ─── Bulk layer toggle ───────────────────────────────────────────────────────
+  const handleBulkToggleLayer = (
+    ids: string[],
+    layer: 'location' | 'groundTrack' | 'visibilityCircle',
+    value: boolean
+  ) => {
+    setSatellites((prev) =>
+      prev.map((sat) => {
+        if (!ids.includes(sat.id)) return sat;
+        if (layer === 'location') {
+          return {
+            ...sat,
+            showLocation: value,
+            showGroundTrack: value ? sat.showGroundTrack === true : false,
+            showVisibilityCircle: value ? sat.showVisibilityCircle === true : false,
+          };
+        }
+        if (layer === 'groundTrack') {
+          return {
+            ...sat,
+            showGroundTrack: value,
+            showLocation: value ? true : sat.showLocation === true,
+          };
+        }
+        return {
+          ...sat,
+          showVisibilityCircle: value,
+          showLocation: value ? true : sat.showLocation === true,
+        };
+      })
+    );
+  };
+
   const selectedSat = satellites.find((s) => s.id === selectedId) ?? null;
   const selPos = selectedId ? currentPositions[selectedId] : null;
 
@@ -338,7 +421,7 @@ export default function App() {
           className="btn-secondary text-xs py-1 px-3 hidden sm:block"
           onClick={() => setShowFetchModal(true)}
         >
-          ↓ Fetch TLEs
+          ↓ Fetch OMM/TLE
         </button>
         {/* UTC clock */}
         <div className="flex items-center gap-1.5 ml-2">
@@ -398,11 +481,18 @@ export default function App() {
             {leftTab === 'satellites' && (
               <SatelliteList
                 satellites={satellites}
+                groups={groups}
                 selectedId={selectedId}
                 onSelect={handleSelectSatellite}
                 onDelete={handleDeleteSatellite}
                 onChangeColor={handleChangeSatelliteColor}
                 onToggleLayer={handleToggleLayer}
+                onBulkToggleLayer={handleBulkToggleLayer}
+                onCreateGroup={handleCreateGroup}
+                onDeleteGroup={handleDeleteGroup}
+                onToggleGroupCollapse={handleToggleGroupCollapse}
+                onRenameGroup={handleRenameGroup}
+                onRemoveSatelliteFromGroup={handleRemoveSatelliteFromGroup}
                 onExport={handleExport}
                 onImport={handleImport}
               />
@@ -432,7 +522,7 @@ export default function App() {
               className="absolute bottom-4 left-1/2 -translate-x-1/2 glass-panel rounded-lg px-4 py-2 text-xs text-slate-400"
               style={{ pointerEvents: 'none' }}
             >
-              Use "+ Add" to track a satellite or "↓ Fetch TLEs" for live data
+              Use "+ Add" to track a satellite or "↓ Fetch OMM/TLE" for live data
             </div>
           )}
           {satellites.length > 0 && !selectedSat && (

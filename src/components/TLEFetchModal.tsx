@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { StoredSatellite } from '../types/satellite';
-import { fetchTLEByNorad, fetchTLEGroup } from '../utils/celestrak';
+import { fetchOrbitByNorad, fetchOrbitGroup } from '../utils/celestrak';
 import { v4 as uuidv4 } from 'uuid';
 
 const COLORS = [
@@ -42,16 +42,18 @@ export default function TLEFetchModal({ onAdd, onClose, existing }: Props) {
     setError('');
     setStatus('Fetching from Celestrak…');
     try {
-      const entry = await fetchTLEByNorad(id);
+      const entry = await fetchOrbitByNorad(id);
       if (!entry) {
         setError('Not found or network unreachable. Check NORAD ID and try again.');
       } else {
         const color = COLORS[existing.length % COLORS.length];
+        const usingOmm = !!entry.omm;
         const sat: StoredSatellite = {
           id: uuidv4(),
           name: entry.name,
-          type: 'tle',
-          tle: { line1: entry.line1, line2: entry.line2 },
+          type: usingOmm ? 'omm' : 'tle',
+          omm: entry.omm,
+          tle: entry.line1 && entry.line2 ? { line1: entry.line1, line2: entry.line2 } : undefined,
           color,
           showLocation: false,
           showGroundTrack: false,
@@ -59,7 +61,7 @@ export default function TLEFetchModal({ onAdd, onClose, existing }: Props) {
           createdAt: new Date().toISOString(),
         };
         onAdd([sat]);
-        setStatus(`Added: ${entry.name}`);
+        setStatus(`Added: ${entry.name} (${usingOmm ? 'OMM' : 'TLE'}).`);
         setNoradId('');
       }
     } finally {
@@ -72,24 +74,28 @@ export default function TLEFetchModal({ onAdd, onClose, existing }: Props) {
     setError('');
     setStatus(`Fetching ${groupLabel} group from Celestrak…`);
     try {
-      const entries = await fetchTLEGroup(groupId);
+      const entries = await fetchOrbitGroup(groupId);
       if (!entries.length) {
-        setError('No TLEs returned. Check your internet connection.');
+        setError('No orbital data returned. Check your internet connection.');
       } else {
         const newSats: StoredSatellite[] = entries
           .filter((e) => !existingNames.has(e.name))
           .slice(0, 50) // safety limit
-          .map((e, i) => ({
-            id: uuidv4(),
-            name: e.name,
-            type: 'tle' as const,
-            tle: { line1: e.line1, line2: e.line2 },
-            color: COLORS[(existing.length + i) % COLORS.length],
-            showLocation: false,
-            showGroundTrack: false,
-            showVisibilityCircle: false,
-            createdAt: new Date().toISOString(),
-          }));
+          .map((e, i) => {
+            const usingOmm = !!e.omm;
+            return {
+              id: uuidv4(),
+              name: e.name,
+              type: usingOmm ? ('omm' as const) : ('tle' as const),
+              omm: e.omm,
+              tle: e.line1 && e.line2 ? { line1: e.line1, line2: e.line2 } : undefined,
+              color: COLORS[(existing.length + i) % COLORS.length],
+              showLocation: false,
+              showGroundTrack: false,
+              showVisibilityCircle: false,
+              createdAt: new Date().toISOString(),
+            };
+          });
         onAdd(newSats);
         setStatus(`Added ${newSats.length} satellites from ${groupLabel}.`);
       }
@@ -109,7 +115,7 @@ export default function TLEFetchModal({ onAdd, onClose, existing }: Props) {
         style={{ border: '1px solid rgba(34,211,238,0.25)' }}
       >
         <div className="flex items-center justify-between mb-4">
-          <h2 className="text-sm font-semibold text-cyan-400">Fetch from Celestrak</h2>
+          <h2 className="text-sm font-semibold text-cyan-400">Fetch OMM/TLE from Celestrak</h2>
           <button
             className="text-slate-500 hover:text-slate-200 text-lg leading-none"
             onClick={onClose}
@@ -179,7 +185,7 @@ export default function TLEFetchModal({ onAdd, onClose, existing }: Props) {
           >
             celestrak.org
           </a>{' '}
-          — refresh TLEs regularly for accurate tracking.
+          — prefers OMM (CCSDS standard), falls back to TLE when needed.
         </div>
       </div>
     </div>

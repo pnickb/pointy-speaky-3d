@@ -1,12 +1,16 @@
 /**
- * Fetch TLE data from Celestrak (or a CORS proxy).
- * If the fetch fails (e.g. no network), returns null.
+ * Fetch orbital data from CelesTrak.
+ * Prefer OMM JSON (modern CCSDS/DigitalArsenal-aligned format),
+ * then fall back to legacy TLE if needed.
  */
 
-export interface TLEEntry {
+import type { OMMData } from '../types/satellite';
+
+export interface OrbitEntry {
   name: string;
-  line1: string;
-  line2: string;
+  omm?: OMMData;
+  line1?: string;
+  line2?: string;
 }
 
 const CELESTRAK_BASE = 'https://celestrak.org/NORAD/elements/gp.php';
@@ -32,40 +36,142 @@ async function fetchTextWithFallback(url: string, timeoutMs: number): Promise<st
   return null;
 }
 
-/**
- * Fetch TLE for a single satellite by NORAD ID.
- */
-export async function fetchTLEByNorad(noradId: number): Promise<TLEEntry | null> {
-  const url = `${CELESTRAK_BASE}?CATNR=${noradId}&FORMAT=TLE`;
-  const text = await fetchTextWithFallback(url, 10000);
-  if (!text) return null;
-  return parseTLEText(text);
+function toNumber(value: unknown): number | undefined {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'string') {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return undefined;
 }
 
 /**
- * Fetch TLEs for a named group (e.g. 'stations', 'amateur', 'weather').
+ * Parse CelesTrak OMM JSON into a normalized structure.
  */
-export async function fetchTLEGroup(
-  group: string
-): Promise<TLEEntry[]> {
-  const url = `${CELESTRAK_BASE}?GROUP=${group}&FORMAT=TLE`;
-  const text = await fetchTextWithFallback(url, 15000);
-  if (!text) return [];
-  return parseTLEBatch(text);
+function parseOMMJson(text: string): OrbitEntry[] {
+  try {
+    const parsed = JSON.parse(text) as unknown;
+    if (!Array.isArray(parsed)) return [];
+
+    const entries: Array<OrbitEntry | null> = parsed.map((raw) => {
+      if (!raw || typeof raw !== 'object') return null;
+      const row = raw as Record<string, unknown>;
+
+      const name = typeof row.OBJECT_NAME === 'string' ? row.OBJECT_NAME.trim() : '';
+      const epoch = typeof row.EPOCH === 'string' ? row.EPOCH.trim() : '';
+      const meanMotion = toNumber(row.MEAN_MOTION);
+      const eccentricity = toNumber(row.ECCENTRICITY);
+      const inclination = toNumber(row.INCLINATION);
+      const raan = toNumber(row.RA_OF_ASC_NODE);
+      const argPer = toNumber(row.ARG_OF_PERICENTER);
+      const meanAnomaly = toNumber(row.MEAN_ANOMALY);
+      const noradCatId = toNumber(row.NORAD_CAT_ID);
+      const elementSetNo = toNumber(row.ELEMENT_SET_NO);
+      const bstar = toNumber(row.BSTAR);
+      const meanMotionDot = toNumber(row.MEAN_MOTION_DOT);
+      const meanMotionDdot = toNumber(row.MEAN_MOTION_DDOT);
+      const objectId = typeof row.OBJECT_ID === 'string' ? row.OBJECT_ID : undefined;
+
+      if (
+        !name ||
+        !objectId ||
+        !epoch ||
+        meanMotion === undefined ||
+        eccentricity === undefined ||
+        inclination === undefined ||
+        raan === undefined ||
+        argPer === undefined ||
+        meanAnomaly === undefined ||
+        noradCatId === undefined ||
+        elementSetNo === undefined ||
+        bstar === undefined ||
+        meanMotionDot === undefined ||
+        meanMotionDdot === undefined
+      ) {
+        return null;
+      }
+
+      const omm: OMMData = {
+        OBJECT_NAME: name,
+        OBJECT_ID: objectId,
+        EPOCH: epoch,
+        MEAN_MOTION: meanMotion,
+        ECCENTRICITY: eccentricity,
+        INCLINATION: inclination,
+        RA_OF_ASC_NODE: raan,
+        ARG_OF_PERICENTER: argPer,
+        MEAN_ANOMALY: meanAnomaly,
+        EPHEMERIS_TYPE: toNumber(row.EPHEMERIS_TYPE),
+        CLASSIFICATION_TYPE:
+          typeof row.CLASSIFICATION_TYPE === 'string' ? row.CLASSIFICATION_TYPE : undefined,
+        NORAD_CAT_ID: noradCatId,
+        ELEMENT_SET_NO: elementSetNo,
+        REV_AT_EPOCH: toNumber(row.REV_AT_EPOCH),
+        BSTAR: bstar,
+        MEAN_MOTION_DOT: meanMotionDot,
+        MEAN_MOTION_DDOT: meanMotionDdot,
+      };
+
+      return { name, omm };
+    });
+
+    return entries.filter((entry): entry is OrbitEntry => entry !== null);
+  } catch {
+    return [];
+  }
 }
 
-function parseTLEText(text: string): TLEEntry | null {
-  const entries = parseTLEBatch(text);
-  return entries[0] ?? null;
+/**
+ * Fetch orbital data for one satellite by NORAD ID.
+ */
+export async function fetchOrbitByNorad(noradId: number): Promise<OrbitEntry | null> {
+  const ommUrl = `${CELESTRAK_BASE}?CATNR=${noradId}&FORMAT=JSON`;
+  const ommText = await fetchTextWithFallback(ommUrl, 10000);
+  if (ommText) {
+    const ommEntries = parseOMMJson(ommText);
+    if (ommEntries.length > 0) {
+      const tleUrl = `${CELESTRAK_BASE}?CATNR=${noradId}&FORMAT=TLE`;
+      const tleText = await fetchTextWithFallback(tleUrl, 10000);
+      const tleEntries = tleText ? parseTLEBatch(tleText) : [];
+      return mergeOmmWithTleByName(ommEntries, tleEntries)[0] ?? ommEntries[0];
+    }
+  }
+
+  const tleUrl = `${CELESTRAK_BASE}?CATNR=${noradId}&FORMAT=TLE`;
+  const tleText = await fetchTextWithFallback(tleUrl, 10000);
+  if (!tleText) return null;
+  return parseTLEBatch(tleText)[0] ?? null;
 }
 
-function parseTLEBatch(text: string): TLEEntry[] {
+/**
+ * Fetch orbital data for a named group.
+ */
+export async function fetchOrbitGroup(group: string): Promise<OrbitEntry[]> {
+  const ommUrl = `${CELESTRAK_BASE}?GROUP=${group}&FORMAT=JSON`;
+  const ommText = await fetchTextWithFallback(ommUrl, 15000);
+  if (ommText) {
+    const ommEntries = parseOMMJson(ommText);
+    if (ommEntries.length > 0) {
+      const tleUrl = `${CELESTRAK_BASE}?GROUP=${group}&FORMAT=TLE`;
+      const tleText = await fetchTextWithFallback(tleUrl, 15000);
+      const tleEntries = tleText ? parseTLEBatch(tleText) : [];
+      return mergeOmmWithTleByName(ommEntries, tleEntries);
+    }
+  }
+
+  const tleUrl = `${CELESTRAK_BASE}?GROUP=${group}&FORMAT=TLE`;
+  const tleText = await fetchTextWithFallback(tleUrl, 15000);
+  if (!tleText) return [];
+  return parseTLEBatch(tleText);
+}
+
+function parseTLEBatch(text: string): OrbitEntry[] {
   const lines = text
     .split('\n')
     .map((l) => l.trim())
     .filter((l) => l.length > 0);
 
-  const entries: TLEEntry[] = [];
+  const entries: OrbitEntry[] = [];
   for (let i = 0; i + 2 < lines.length; i += 3) {
     const name = lines[i];
     const line1 = lines[i + 1];
@@ -75,4 +181,23 @@ function parseTLEBatch(text: string): TLEEntry[] {
     }
   }
   return entries;
+}
+
+function mergeOmmWithTleByName(ommEntries: OrbitEntry[], tleEntries: OrbitEntry[]): OrbitEntry[] {
+  if (ommEntries.length === 0) return [];
+  if (tleEntries.length === 0) return ommEntries;
+
+  const byName = new Map<string, OrbitEntry>();
+  tleEntries.forEach((entry) => {
+    byName.set(entry.name.trim().toUpperCase(), entry);
+  });
+
+  return ommEntries.map((entry) => {
+    const tleMatch = byName.get(entry.name.trim().toUpperCase());
+    return {
+      ...entry,
+      line1: tleMatch?.line1,
+      line2: tleMatch?.line2,
+    };
+  });
 }

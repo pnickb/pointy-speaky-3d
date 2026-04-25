@@ -6,10 +6,10 @@
  *   2. Classical Keplerian elements with J2 secular perturbations
  */
 
-import * as satellite from 'satellite.js';
+import type { EciVec3, OMMJsonObjectV3, PositionAndVelocity, SatRec } from '../vendor/satellite-pure';
+import { json2satrec, twoline2satrec, propagate } from '../vendor/satellite-pure';
 import type {
   OrbitalElements,
-  TLEData,
   SatellitePosition,
   GroundTrackPoint,
   StoredSatellite,
@@ -226,17 +226,38 @@ export function inEarthShadow(
 
 // ─── Public propagation API ───────────────────────────────────────────────────
 
+function satrecFromStoredSatellite(sat: StoredSatellite): SatRec | null {
+  if (sat.type === 'tle' && sat.tle) {
+    return twoline2satrec(sat.tle.line1, sat.tle.line2);
+  }
+
+  if (sat.type === 'omm' && sat.omm) {
+    try {
+      return json2satrec(sat.omm as OMMJsonObjectV3);
+    } catch {
+      if (sat.tle) {
+        return twoline2satrec(sat.tle.line1, sat.tle.line2);
+      }
+    }
+  }
+
+  return null;
+}
+
 /** Get ECI position and velocity for a satellite at a given time */
 export function getSatelliteEci(
   sat: StoredSatellite,
   date: Date
 ): { posEci: [number, number, number]; velEci: [number, number, number] } | null {
-  if (sat.type === 'tle' && sat.tle) {
-    const satrec = satellite.twoline2satrec(sat.tle.line1, sat.tle.line2);
-    const result = satellite.propagate(satrec, date);
-    if (!result.position || typeof result.position === 'boolean') return null;
-    const pos = result.position as satellite.EciVec3<number>;
-    const vel = result.velocity as satellite.EciVec3<number>;
+  const satrec = satrecFromStoredSatellite(sat);
+  if (satrec) {
+    const result = propagate(satrec, date) as
+      | PositionAndVelocity
+      | null
+      | undefined;
+    if (!result?.position || !result?.velocity || typeof result.position === 'boolean') return null;
+    const pos = result.position as EciVec3<number>;
+    const vel = result.velocity as EciVec3<number>;
     return {
       posEci: [pos.x, pos.y, pos.z],
       velEci: [vel.x, vel.y, vel.z],
@@ -357,8 +378,8 @@ export function dopplerShift(rangeRate: number, freqMHz: number): number {
 
 /** Compute the nominal orbital period in seconds */
 export function orbitalPeriod(sat: StoredSatellite): number {
-  if (sat.type === 'tle' && sat.tle) {
-    const satrec = satellite.twoline2satrec(sat.tle.line1, sat.tle.line2);
+  const satrec = satrecFromStoredSatellite(sat);
+  if (satrec) {
     // satellite.js stores mean motion as `no` in rad/min (converted from TLE revs/day).
     const n = satrec.no; // rad/min
     if (!n) return 5400;
@@ -426,7 +447,7 @@ export function validateTLE(line1: string, line2: string): string | null {
   if (line1.trim().length < 60) return 'TLE Line 1 appears too short.';
   if (line2.trim().length < 60) return 'TLE Line 2 appears too short.';
   try {
-    const satrec = satellite.twoline2satrec(line1.trim(), line2.trim());
+    const satrec = twoline2satrec(line1.trim(), line2.trim());
     if (satrec.error) return `TLE parse error code ${satrec.error}.`;
   } catch {
     return 'Failed to parse TLE.';

@@ -14,6 +14,8 @@ import {
   inEarthShadow,
 } from './propagator';
 
+const VISUAL_MIN_ELEVATION_DEG = 10;
+
 /** Sun elevation above observer's horizon */
 function sunElevation(observer: Observer, date: Date): number {
   // Use the actual Sun ECI position (~149,597,870 km from Earth centre).
@@ -126,15 +128,24 @@ function buildPass(
   const dt = (losMs - aosMs) / steps;
   let maxEl = -90;
   let tcaMs = aosMs;
+  let isVisualPass = false;
 
   for (let i = 0; i <= steps; i++) {
     const t = aosMs + i * dt;
-    const eci = getSatelliteEci(sat, new Date(t));
+    const d = new Date(t);
+    const eci = getSatelliteEci(sat, d);
     if (!eci) continue;
-    const el = getLookAngles(eci, observer, new Date(t)).elevation;
+    const el = getLookAngles(eci, observer, d).elevation;
     if (el > maxEl) {
       maxEl = el;
       tcaMs = t;
+    }
+
+    if (!isVisualPass && el >= VISUAL_MIN_ELEVATION_DEG) {
+      const sunEl = sunElevation(observer, d);
+      if (sunEl < -6 && !inEarthShadow(eci.posEci, sunEci(d))) {
+        isVisualPass = true;
+      }
     }
   }
 
@@ -158,13 +169,6 @@ function buildPass(
     const look = getLookAngles(eci, observer, d);
     return dopplerShift(look.rangeRate, observer.radioFrequency);
   };
-
-  // Visual pass detection: observer in darkness + sat illuminated
-  const tcaDate = new Date(tcaMs);
-  const sunEl = sunElevation(observer, tcaDate);
-  const eciTCA = getSatelliteEci(sat, tcaDate);
-  const satIlluminated = eciTCA ? !inEarthShadow(eciTCA.posEci, sunEci(tcaDate)) : false;
-  const isVisualPass = sunEl < -6 && satIlluminated;
 
   return {
     rise: riseEvent,

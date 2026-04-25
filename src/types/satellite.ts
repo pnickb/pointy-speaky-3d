@@ -22,13 +22,38 @@ export interface TLEData {
   line2: string;
 }
 
-export type SatelliteInputType = 'tle' | 'keplerian';
+/**
+ * CCSDS OMM-like JSON fields used by CelesTrak and modern space data standards.
+ * Numeric fields are normalized to numbers for direct use with satellite.js json2satrec.
+ */
+export interface OMMData {
+  OBJECT_NAME: string;
+  OBJECT_ID: string;
+  EPOCH: string;
+  MEAN_MOTION: number;
+  ECCENTRICITY: number;
+  INCLINATION: number;
+  RA_OF_ASC_NODE: number;
+  ARG_OF_PERICENTER: number;
+  MEAN_ANOMALY: number;
+  EPHEMERIS_TYPE?: number;
+  CLASSIFICATION_TYPE?: string;
+  NORAD_CAT_ID: number;
+  ELEMENT_SET_NO: number;
+  REV_AT_EPOCH?: number;
+  BSTAR: number;
+  MEAN_MOTION_DOT: number;
+  MEAN_MOTION_DDOT: number;
+}
+
+export type SatelliteInputType = 'tle' | 'omm' | 'keplerian';
 
 export interface StoredSatellite {
   id: string;
   name: string;
   type: SatelliteInputType;
   tle?: TLEData;
+  omm?: OMMData;
   elements?: OrbitalElements;
   notes?: string;
   color: string;
@@ -96,6 +121,13 @@ export interface GroundTrackPoint {
   lon: number;
   alt: number;
   timestamp: Date;
+}
+
+export interface SatelliteGroup {
+  id: string;
+  name: string;
+  satelliteIds: string[];
+  collapsed: boolean;
 }
 
 export interface AppState {

@@ -1,13 +1,24 @@
 import React from 'react';
-import type { StoredSatellite } from '../types/satellite';
+import type { StoredSatellite, SatelliteGroup } from '../types/satellite';
 
 interface Props {
   satellites: StoredSatellite[];
+  groups: SatelliteGroup[];
   selectedId: string | null;
   onSelect: (id: string) => void;
   onDelete: (id: string) => void;
   onChangeColor: (id: string, color: string) => void;
   onToggleLayer: (id: string, layer: 'location' | 'groundTrack' | 'visibilityCircle') => void;
+  onBulkToggleLayer: (
+    ids: string[],
+    layer: 'location' | 'groundTrack' | 'visibilityCircle',
+    value: boolean
+  ) => void;
+  onCreateGroup: (name: string, satelliteIds: string[]) => void;
+  onDeleteGroup: (groupId: string) => void;
+  onToggleGroupCollapse: (groupId: string) => void;
+  onRenameGroup: (groupId: string, name: string) => void;
+  onRemoveSatelliteFromGroup: (groupId: string, satId: string) => void;
   onExport: () => void;
   onImport: (satellites: StoredSatellite[]) => void;
 }
@@ -62,19 +73,41 @@ const CATEGORY_COLORS: Record<string, string> = {
   keplerian: 'bg-amber-500/20 text-amber-400',
 };
 
+interface ContextMenu {
+  x: number;
+  y: number;
+  type: 'satellite' | 'group';
+  id: string;
+}
+
 export default function SatelliteList({
   satellites,
+  groups,
   selectedId,
   onSelect,
   onDelete,
   onChangeColor,
   onToggleLayer,
+  onBulkToggleLayer,
+  onCreateGroup,
+  onDeleteGroup,
+  onToggleGroupCollapse,
+  onRenameGroup,
+  onRemoveSatelliteFromGroup,
   onExport,
   onImport,
 }: Props) {
   const fileInputRef = React.useRef<HTMLInputElement>(null);
   const paletteRef = React.useRef<HTMLDivElement>(null);
   const [paletteOpenFor, setPaletteOpenFor] = React.useState<string | null>(null);
+  const [multiSelected, setMultiSelected] = React.useState<string[]>([]);
+  const [lastClickedId, setLastClickedId] = React.useState<string | null>(null);
+  const [contextMenu, setContextMenu] = React.useState<ContextMenu | null>(null);
+  const [renamingGroupId, setRenamingGroupId] = React.useState<string | null>(null);
+  const [renameValue, setRenameValue] = React.useState('');
+  const [creatingGroupName, setCreatingGroupName] = React.useState(false);
+  const [pendingGroupIds, setPendingGroupIds] = React.useState<string[]>([]);
+  const [groupNameInput, setGroupNameInput] = React.useState('');
 
   React.useEffect(() => {
     const onDocMouseDown = (event: MouseEvent) => {
@@ -86,6 +119,13 @@ export default function SatelliteList({
     document.addEventListener('mousedown', onDocMouseDown);
     return () => document.removeEventListener('mousedown', onDocMouseDown);
   }, []);
+
+  React.useEffect(() => {
+    if (!contextMenu) return;
+    const close = () => setContextMenu(null);
+    document.addEventListener('mousedown', close);
+    return () => document.removeEventListener('mousedown', close);
+  }, [contextMenu]);
 
   const handleImportClick = () => fileInputRef.current?.click();
 
@@ -109,6 +149,236 @@ export default function SatelliteList({
     e.target.value = '';
   };
 
+  const groupedIds = React.useMemo(
+    () => new Set(groups.flatMap((g) => g.satelliteIds)),
+    [groups]
+  );
+
+  // Flat ordered list of visible satellite IDs for shift-click range selection
+  const flatDisplayOrder = React.useMemo(() => {
+    const order: string[] = [];
+    for (const group of groups) {
+      if (!group.collapsed) {
+        for (const id of group.satelliteIds) {
+          if (satellites.find((s) => s.id === id)) order.push(id);
+        }
+      }
+    }
+    for (const sat of satellites) {
+      if (!groupedIds.has(sat.id)) order.push(sat.id);
+    }
+    return order;
+  }, [groups, satellites, groupedIds]);
+
+  const handleSatClick = (e: React.MouseEvent, satId: string) => {
+    if (e.shiftKey && lastClickedId) {
+      const fromIdx = flatDisplayOrder.indexOf(lastClickedId);
+      const toIdx = flatDisplayOrder.indexOf(satId);
+      if (fromIdx !== -1 && toIdx !== -1) {
+        const [lo, hi] = fromIdx < toIdx ? [fromIdx, toIdx] : [toIdx, fromIdx];
+        const rangeIds = flatDisplayOrder.slice(lo, hi + 1);
+        setMultiSelected((prev) => {
+          const next = new Set(prev);
+          rangeIds.forEach((id) => next.add(id));
+          return [...next];
+        });
+      }
+      return;
+    }
+    if (e.ctrlKey || e.metaKey) {
+      setMultiSelected((prev) =>
+        prev.includes(satId) ? prev.filter((id) => id !== satId) : [...prev, satId]
+      );
+      setLastClickedId(satId);
+      return;
+    }
+    setMultiSelected([]);
+    setLastClickedId(satId);
+    onSelect(satId);
+  };
+
+  const handleSatContextMenu = (e: React.MouseEvent, satId: string) => {
+    e.preventDefault();
+    if (!multiSelected.includes(satId)) {
+      setMultiSelected([satId]);
+      setLastClickedId(satId);
+    }
+    setContextMenu({ x: e.clientX, y: e.clientY, type: 'satellite', id: satId });
+  };
+
+  const handleGroupContextMenu = (e: React.MouseEvent, groupId: string) => {
+    e.preventDefault();
+    setContextMenu({ x: e.clientX, y: e.clientY, type: 'group', id: groupId });
+  };
+
+  const handleLayerToggle = (
+    sat: StoredSatellite,
+    layer: 'location' | 'groundTrack' | 'visibilityCircle'
+  ) => {
+    const affectedIds = multiSelected.includes(sat.id) ? multiSelected : [sat.id];
+    if (affectedIds.length > 1) {
+      const currentValue =
+        layer === 'location'
+          ? sat.showLocation === true
+          : layer === 'groundTrack'
+          ? sat.showGroundTrack === true
+          : sat.showVisibilityCircle === true;
+      onBulkToggleLayer(affectedIds, layer, !currentValue);
+    } else {
+      onToggleLayer(sat.id, layer);
+    }
+  };
+
+  const startCreateGroup = (ids: string[]) => {
+    setPendingGroupIds(ids);
+    setGroupNameInput('New Group');
+    setCreatingGroupName(true);
+    setContextMenu(null);
+  };
+
+  const confirmCreateGroup = () => {
+    const name = groupNameInput.trim();
+    if (name) onCreateGroup(name, pendingGroupIds);
+    setCreatingGroupName(false);
+    setGroupNameInput('');
+    setPendingGroupIds([]);
+    setMultiSelected([]);
+  };
+
+  const bulkLayerValue = (
+    ids: string[],
+    layer: 'location' | 'groundTrack' | 'visibilityCircle'
+  ): boolean => {
+    const key =
+      layer === 'location'
+        ? 'showLocation'
+        : layer === 'groundTrack'
+        ? 'showGroundTrack'
+        : 'showVisibilityCircle';
+    return ids.every((id) => {
+      const sat = satellites.find((s) => s.id === id);
+      return sat ? sat[key] === true : false;
+    });
+  };
+
+  const renderSatRow = (sat: StoredSatellite, groupId?: string, indented = false) => {
+    const isMulti = multiSelected.includes(sat.id);
+    const isPrimary = selectedId === sat.id;
+    return (
+      <div
+        key={sat.id}
+        className={`sat-item group flex items-center gap-2 px-3 py-2 cursor-pointer border-l-2 transition-all select-none ${
+          indented ? 'pl-6' : ''
+        } ${
+          isMulti
+            ? 'border-l-indigo-500 bg-indigo-900/20'
+            : isPrimary
+            ? 'selected'
+            : 'border-transparent'
+        }`}
+        style={isPrimary && !isMulti ? { borderLeftColor: sat.color } : {}}
+        onClick={(e) => handleSatClick(e, sat.id)}
+        onContextMenu={(e) => handleSatContextMenu(e, sat.id)}
+      >
+        {/* Color dot */}
+        <div className="relative flex-shrink-0" ref={paletteOpenFor === sat.id ? paletteRef : null}>
+          <button
+            type="button"
+            className="w-2.5 h-2.5 rounded-full flex-shrink-0 outline-none"
+            style={{ background: sat.color, boxShadow: `0 0 6px ${sat.color}` }}
+            onClick={(e) => {
+              e.stopPropagation();
+              setPaletteOpenFor((prev) => (prev === sat.id ? null : sat.id));
+            }}
+            title="Change satellite color"
+            aria-label="Change satellite color"
+          />
+          {paletteOpenFor === sat.id && (
+            <div
+              className="absolute left-0 top-4 z-30 glass-panel rounded-md p-3 w-[28rem] max-w-[70vw]"
+              style={{ border: '1px solid rgba(34,211,238,0.25)' }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="grid grid-cols-[repeat(15,minmax(0,1fr))] gap-1.5">
+                {SAT_COLORS.map((color) => (
+                  <button
+                    key={color}
+                    type="button"
+                    className="w-6 h-6 rounded-full"
+                    style={{
+                      background: color,
+                      border: sat.color === color ? '2px solid white' : '2px solid transparent',
+                    }}
+                    onClick={() => {
+                      onChangeColor(sat.id, color);
+                      setPaletteOpenFor(null);
+                    }}
+                    title={color}
+                    aria-label={`Set color ${color}`}
+                  />
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+
+        <div className="flex-1 min-w-0">
+          <div className="text-xs font-medium text-slate-200 truncate">{sat.name}</div>
+          <div className="flex items-center gap-1 mt-0.5">
+            <span className={`badge text-[10px] ${CATEGORY_COLORS[sat.type]}`}>
+              {sat.type.toUpperCase()}
+            </span>
+            {sat.notes && (
+              <span className="text-[10px] text-slate-500 truncate">{sat.notes}</span>
+            )}
+          </div>
+          <div className="flex items-center gap-2 mt-1 text-[10px] text-slate-400">
+            <LayerSwitch
+              label="Loc"
+              enabled={sat.showLocation === true}
+              onToggle={() => handleLayerToggle(sat, 'location')}
+            />
+            <LayerSwitch
+              label="Track"
+              enabled={sat.showGroundTrack === true}
+              onToggle={() => handleLayerToggle(sat, 'groundTrack')}
+            />
+            <LayerSwitch
+              label="Circle"
+              enabled={sat.showVisibilityCircle === true}
+              onToggle={() => handleLayerToggle(sat, 'visibilityCircle')}
+            />
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1 flex-shrink-0">
+          {groupId && (
+            <button
+              className="btn-secondary text-[10px] px-1.5 py-0.5 opacity-0 group-hover:opacity-100"
+              title="Remove from group"
+              onClick={(e) => {
+                e.stopPropagation();
+                onRemoveSatelliteFromGroup(groupId, sat.id);
+              }}
+            >
+              ⤴
+            </button>
+          )}
+          <button
+            className="btn-danger text-[10px] px-2 py-0.5 opacity-0 group-hover:opacity-100"
+            style={{ opacity: isPrimary ? 1 : undefined }}
+            onClick={(e) => {
+              e.stopPropagation();
+              if (confirm(`Remove "${sat.name}"?`)) onDelete(sat.id);
+            }}
+          >
+            ✕
+          </button>
+        </div>
+      </div>
+    );
+  };
+
   return (
     <div className="flex flex-col h-full">
       {/* Header */}
@@ -117,9 +387,7 @@ export default function SatelliteList({
           <span className="text-xs font-semibold text-slate-300 uppercase tracking-wider">
             Saved Satellites
           </span>
-          <span className="badge bg-cyan-900/40 text-cyan-400">
-            {satellites.length}
-          </span>
+          <span className="badge bg-cyan-900/40 text-cyan-400">{satellites.length}</span>
         </div>
         <div className="flex gap-1 mt-2">
           <button className="btn-secondary text-xs flex-1 py-1" onClick={onExport}>
@@ -138,6 +406,96 @@ export default function SatelliteList({
         </div>
       </div>
 
+      {/* Multi-selection bulk actions bar */}
+      {multiSelected.length > 1 && (
+        <div className="px-3 py-2 border-b border-indigo-500/30 bg-indigo-900/20 flex flex-col gap-1.5">
+          <div className="flex items-center justify-between">
+            <span className="text-[10px] text-indigo-300 font-semibold">
+              {multiSelected.length} selected
+            </span>
+            <button
+              className="text-[10px] text-slate-400 hover:text-slate-200"
+              onClick={() => setMultiSelected([])}
+            >
+              Clear
+            </button>
+          </div>
+          <div className="flex items-center gap-3">
+            <LayerSwitch
+              label="Loc"
+              enabled={bulkLayerValue(multiSelected, 'location')}
+              onToggle={() =>
+                onBulkToggleLayer(
+                  multiSelected,
+                  'location',
+                  !bulkLayerValue(multiSelected, 'location')
+                )
+              }
+            />
+            <LayerSwitch
+              label="Track"
+              enabled={bulkLayerValue(multiSelected, 'groundTrack')}
+              onToggle={() =>
+                onBulkToggleLayer(
+                  multiSelected,
+                  'groundTrack',
+                  !bulkLayerValue(multiSelected, 'groundTrack')
+                )
+              }
+            />
+            <LayerSwitch
+              label="Circle"
+              enabled={bulkLayerValue(multiSelected, 'visibilityCircle')}
+              onToggle={() =>
+                onBulkToggleLayer(
+                  multiSelected,
+                  'visibilityCircle',
+                  !bulkLayerValue(multiSelected, 'visibilityCircle')
+                )
+              }
+            />
+            <button
+              className="btn-secondary text-[10px] px-2 py-0.5 ml-auto"
+              onClick={() => startCreateGroup(multiSelected)}
+            >
+              📁 Group
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Group name input prompt */}
+      {creatingGroupName && (
+        <div className="px-3 py-2 border-b border-indigo-500/30 bg-indigo-900/20 flex gap-2 items-center">
+          <input
+            autoFocus
+            className="flex-1 bg-slate-800 text-xs text-slate-200 rounded px-2 py-1 outline-none border border-indigo-500/50"
+            placeholder="Group name…"
+            value={groupNameInput}
+            onChange={(e) => setGroupNameInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') confirmCreateGroup();
+              if (e.key === 'Escape') {
+                setCreatingGroupName(false);
+                setGroupNameInput('');
+              }
+            }}
+          />
+          <button className="btn-primary text-[10px] px-2 py-1" onClick={confirmCreateGroup}>
+            OK
+          </button>
+          <button
+            className="btn-secondary text-[10px] px-2 py-1"
+            onClick={() => {
+              setCreatingGroupName(false);
+              setGroupNameInput('');
+            }}
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
       {/* List */}
       <div className="flex-1 overflow-y-auto">
         {satellites.length === 0 ? (
@@ -148,98 +506,171 @@ export default function SatelliteList({
             Add one using the form below.
           </div>
         ) : (
-          satellites.map((sat) => (
-            <div
-              key={sat.id}
-              className={`sat-item group flex items-center gap-2 px-3 py-2 cursor-pointer border-l-2 transition-all ${
-                selectedId === sat.id ? 'selected' : 'border-transparent'
-              }`}
-              style={selectedId === sat.id ? { borderLeftColor: sat.color } : {}}
-              onClick={() => onSelect(sat.id)}
-            >
-              {/* Color dot */}
-              <div className="relative" ref={paletteOpenFor === sat.id ? paletteRef : null}>
-                <button
-                  type="button"
-                  className="w-2.5 h-2.5 rounded-full flex-shrink-0 outline-none"
-                  style={{ background: sat.color, boxShadow: `0 0 6px ${sat.color}` }}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setPaletteOpenFor((prev) => (prev === sat.id ? null : sat.id));
-                  }}
-                  title="Change satellite color"
-                  aria-label="Change satellite color"
-                />
-                {paletteOpenFor === sat.id && (
+          <>
+            {/* Groups */}
+            {groups.map((group) => {
+              const members = group.satelliteIds
+                .map((id) => satellites.find((s) => s.id === id))
+                .filter(Boolean) as StoredSatellite[];
+              if (members.length === 0) return null;
+              return (
+                <div key={group.id} className="border-b border-cyan-900/20">
                   <div
-                    className="absolute left-0 top-4 z-30 glass-panel rounded-md p-3 w-[28rem] max-w-[70vw]"
-                    style={{ border: '1px solid rgba(34,211,238,0.25)' }}
-                    onClick={(e) => e.stopPropagation()}
+                    className="group flex items-center gap-2 px-3 py-1.5 bg-slate-800/60 cursor-pointer select-none hover:bg-slate-800/80"
+                    onContextMenu={(e) => handleGroupContextMenu(e, group.id)}
+                    onClick={() => onToggleGroupCollapse(group.id)}
                   >
-                    <div className="grid grid-cols-[repeat(15,minmax(0,1fr))] gap-1.5">
-                      {SAT_COLORS.map((color) => (
-                        <button
-                          key={color}
-                          type="button"
-                          className="w-6 h-6 rounded-full"
-                          style={{
-                            background: color,
-                            border: sat.color === color ? '2px solid white' : '2px solid transparent',
-                          }}
-                          onClick={() => {
-                            onChangeColor(sat.id, color);
-                            setPaletteOpenFor(null);
-                          }}
-                          title={color}
-                          aria-label={`Set color ${color}`}
-                        />
-                      ))}
-                    </div>
+                    <span className="text-slate-400 text-[10px] w-3 leading-none flex-shrink-0">
+                      {group.collapsed ? '▶' : '▼'}
+                    </span>
+
+                    {renamingGroupId === group.id ? (
+                      <input
+                        autoFocus
+                        className="flex-1 bg-slate-700 text-xs text-slate-200 rounded px-1 py-0.5 outline-none border border-cyan-500/50"
+                        value={renameValue}
+                        onChange={(e) => setRenameValue(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            onRenameGroup(group.id, renameValue.trim() || group.name);
+                            setRenamingGroupId(null);
+                          }
+                          if (e.key === 'Escape') setRenamingGroupId(null);
+                        }}
+                        onBlur={() => {
+                          onRenameGroup(group.id, renameValue.trim() || group.name);
+                          setRenamingGroupId(null);
+                        }}
+                        onClick={(e) => e.stopPropagation()}
+                      />
+                    ) : (
+                      <span
+                        className="flex-1 text-xs font-semibold text-slate-300 truncate"
+                        onDoubleClick={(e) => {
+                          e.stopPropagation();
+                          setRenamingGroupId(group.id);
+                          setRenameValue(group.name);
+                        }}
+                      >
+                        {group.name}
+                      </span>
+                    )}
+
+                    <span className="text-[10px] text-slate-500">{members.length}</span>
+                    <button
+                      type="button"
+                      className="text-slate-600 hover:text-red-400 text-[10px] opacity-0 group-hover:opacity-100 ml-1"
+                      title="Disband group"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (confirm(`Disband group "${group.name}"?`)) onDeleteGroup(group.id);
+                      }}
+                    >
+                      ✕
+                    </button>
                   </div>
-                )}
-              </div>
-              <div className="flex-1 min-w-0">
-                <div className="text-xs font-medium text-slate-200 truncate">{sat.name}</div>
-                <div className="flex items-center gap-1 mt-0.5">
-                  <span className={`badge text-[10px] ${CATEGORY_COLORS[sat.type]}`}>
-                    {sat.type.toUpperCase()}
-                  </span>
-                  {sat.notes && (
-                    <span className="text-[10px] text-slate-500 truncate">{sat.notes}</span>
-                  )}
+                  {!group.collapsed && members.map((sat) => renderSatRow(sat, group.id, true))}
                 </div>
-                <div className="flex items-center gap-2 mt-1 text-[10px] text-slate-400">
-                  <LayerSwitch
-                    label="Loc"
-                    enabled={sat.showLocation === true}
-                    onToggle={() => onToggleLayer(sat.id, 'location')}
-                  />
-                  <LayerSwitch
-                    label="Track"
-                    enabled={sat.showGroundTrack === true}
-                    onToggle={() => onToggleLayer(sat.id, 'groundTrack')}
-                  />
-                  <LayerSwitch
-                    label="Circle"
-                    enabled={sat.showVisibilityCircle === true}
-                    onToggle={() => onToggleLayer(sat.id, 'visibilityCircle')}
-                  />
-                </div>
-              </div>
-              <button
-                className="btn-danger text-[10px] px-2 py-0.5 flex-shrink-0 opacity-0 group-hover:opacity-100 hover:opacity-100"
-                style={{ opacity: selectedId === sat.id ? 1 : undefined }}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  if (confirm(`Remove "${sat.name}"?`)) onDelete(sat.id);
-                }}
-              >
-                ✕
-              </button>
-            </div>
-          ))
+              );
+            })}
+
+            {/* Ungrouped satellites */}
+            {satellites
+              .filter((s) => !groupedIds.has(s.id))
+              .map((sat) => renderSatRow(sat))}
+          </>
         )}
       </div>
+
+      {/* Context menu */}
+      {contextMenu && (
+        <div
+          className="fixed z-50 glass-panel rounded-md py-1 min-w-[160px] shadow-xl"
+          style={{
+            left: contextMenu.x,
+            top: contextMenu.y,
+            border: '1px solid rgba(34,211,238,0.2)',
+          }}
+          onMouseDown={(e) => e.stopPropagation()}
+        >
+          {contextMenu.type === 'satellite' && (
+            <>
+              <button
+                className="w-full text-left text-xs px-3 py-1.5 text-slate-200 hover:bg-indigo-600/40"
+                onClick={() =>
+                  startCreateGroup(
+                    multiSelected.length > 0 ? multiSelected : [contextMenu.id]
+                  )
+                }
+              >
+                📁 Create group
+              </button>
+              <div className="border-t border-cyan-900/30 my-1" />
+              <button
+                className="w-full text-left text-xs px-3 py-1.5 text-red-400 hover:bg-red-600/20"
+                onClick={() => {
+                  const ids = multiSelected.length > 0 ? multiSelected : [contextMenu.id];
+                  const names = ids
+                    .map((id) => satellites.find((s) => s.id === id)?.name ?? id)
+                    .join(', ');
+                  if (
+                    confirm(
+                      `Remove ${ids.length > 1 ? `${ids.length} satellites` : `"${names}"`}?`
+                    )
+                  ) {
+                    ids.forEach((id) => onDelete(id));
+                    setMultiSelected([]);
+                  }
+                  setContextMenu(null);
+                }}
+              >
+                ✕ Delete{' '}
+                {multiSelected.length > 1
+                  ? `${multiSelected.length} satellites`
+                  : 'satellite'}
+              </button>
+            </>
+          )}
+          {contextMenu.type === 'group' &&
+            (() => {
+              const group = groups.find((g) => g.id === contextMenu.id);
+              if (!group) return null;
+              return (
+                <>
+                  <button
+                    className="w-full text-left text-xs px-3 py-1.5 text-slate-200 hover:bg-cyan-600/20"
+                    onClick={() => {
+                      setRenamingGroupId(group.id);
+                      setRenameValue(group.name);
+                      setContextMenu(null);
+                    }}
+                  >
+                    ✏️ Rename group
+                  </button>
+                  <button
+                    className="w-full text-left text-xs px-3 py-1.5 text-slate-200 hover:bg-cyan-600/20"
+                    onClick={() => {
+                      onToggleGroupCollapse(group.id);
+                      setContextMenu(null);
+                    }}
+                  >
+                    {group.collapsed ? '▶ Expand' : '▼ Collapse'}
+                  </button>
+                  <div className="border-t border-cyan-900/30 my-1" />
+                  <button
+                    className="w-full text-left text-xs px-3 py-1.5 text-red-400 hover:bg-red-600/20"
+                    onClick={() => {
+                      if (confirm(`Disband group "${group.name}"?`)) onDeleteGroup(group.id);
+                      setContextMenu(null);
+                    }}
+                  >
+                    ✕ Disband group
+                  </button>
+                </>
+              );
+            })()}
+        </div>
+      )}
     </div>
   );
 }

@@ -71,9 +71,10 @@ export default function PassPredictions({ passes, loading, onRefresh }: Props) {
               {/* Header */}
               <div className="flex items-center gap-2 mb-1">
                 <span className="font-semibold text-slate-200">Pass #{idx + 1}</span>
-                <span className={`badge ${pass.isVisualPass ? 'bg-amber-900/40 text-amber-400' : 'bg-cyan-900/30 text-cyan-500'}`}>
-                  {pass.isVisualPass ? '👁 VISUAL' : '📡 RADIO'}
-                </span>
+                <span className="badge bg-cyan-900/30 text-cyan-500">📡 RADIO</span>
+                {pass.isVisualPass && (
+                  <span className="badge bg-amber-900/40 text-amber-400">👁 VISUAL</span>
+                )}
                 <span className="ml-auto font-mono text-slate-300">
                   Max{' '}
                   <span className={`font-bold ${elClass(pass.maxElevation)}`}>
