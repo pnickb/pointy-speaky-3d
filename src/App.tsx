@@ -23,6 +23,11 @@ import PointingInfo from './components/PointingInfo';
 import PassPredictions from './components/PassPredictions';
 import SkyPlot from './components/SkyPlot';
 import TLEFetchModal from './components/TLEFetchModal';
+import {
+  formatTimeInTimeZone,
+  formatUtcOffsetLabel,
+  resolveObserverTimeZone,
+} from './utils/timezone';
 
 // ─── Persistence keys ─────────────────────────────────────────────────────────
 const LS_SATELLITES = 'ps_satellites';
@@ -88,6 +93,7 @@ export default function App() {
   const [passes, setPasses] = useState<SatellitePass[]>([]);
   const [passesLoading, setPassesLoading] = useState(false);
   const [now, setNow] = useState(new Date());
+  const [focusTargetId, setFocusTargetId] = useState<string | null>(null);
 
   // Track which satellites have had their tracks computed
   const tracksComputedRef = useRef<Set<string>>(new Set());
@@ -100,13 +106,14 @@ export default function App() {
   const activePositionSatelliteIds = useMemo(() => {
     const ids = new Set<string>();
     if (selectedId) ids.add(selectedId);
+    if (focusTargetId) ids.add(focusTargetId);
     for (const sat of satellites) {
       if (sat.showLocation === true || sat.showVisibilityCircle === true) {
         ids.add(sat.id);
       }
     }
     return [...ids];
-  }, [satellites, selectedId]);
+  }, [satellites, selectedId, focusTargetId]);
 
   // ─── Propagation worker references ─────────────────────────────────────────
   const workerRef = useRef<Worker | null>(null);
@@ -162,7 +169,7 @@ export default function App() {
       if (sat.showGroundTrack !== true || tracksComputedRef.current.has(sat.id)) return;
       tracksComputedRef.current.add(sat.id);
       setTimeout(() => {
-        const track = computeGroundTrack(sat, new Date(), 3);
+        const track = computeGroundTrack(sat, new Date(), 1);
         setGroundTracks((prev) => ({ ...prev, [sat.id]: track }));
       }, 0);
     });
@@ -290,6 +297,7 @@ export default function App() {
   const handleDeleteSatellite = useCallback((id: string) => {
     setSatellites((prev) => prev.filter((s) => s.id !== id));
     if (selectedId === id) setSelectedId(null);
+    if (focusTargetId === id) setFocusTargetId(null);
     tracksComputedRef.current.delete(id);
     setGroundTracks((prev) => {
       const next = { ...prev };
@@ -302,7 +310,7 @@ export default function App() {
         .map((g) => ({ ...g, satelliteIds: g.satelliteIds.filter((sid) => sid !== id) }))
         .filter((g) => g.satelliteIds.length > 0)
     );
-  }, [selectedId]);
+  }, [focusTargetId, selectedId]);
 
   const handleExport = useCallback(() => {
     const blob = new Blob([JSON.stringify(satellites, null, 2)], {
@@ -370,6 +378,10 @@ export default function App() {
   const handleSelectSatellite = useCallback((id: string) => {
     setSelectedId((prev) => (prev === id ? null : id));
     setRightTab('pointing');
+  }, []);
+
+  const handleToggleFocus = useCallback((id: string) => {
+    setFocusTargetId((prev) => (prev === id ? null : id));
   }, []);
 
   // ─── Group handlers ──────────────────────────────────────────────────────────
@@ -442,6 +454,12 @@ export default function App() {
   }, []);
 
   const selPos = selectedId ? currentPositions[selectedId] : null;
+  const observerTimeZone = useMemo(
+    () => resolveObserverTimeZone(observer.latitude, observer.longitude),
+    [observer.latitude, observer.longitude]
+  );
+  const observerTimeLabel = formatUtcOffsetLabel(now, observerTimeZone);
+  const observerTime = formatTimeInTimeZone(now, observerTimeZone);
 
   // Is the selected satellite currently visually observable?
   const isCurrentlyVisible = (() => {
@@ -481,11 +499,11 @@ export default function App() {
         >
           ↓ Fetch OMM/TLE
         </button>
-        {/* UTC clock */}
+        {/* Observer local clock */}
         <div className="flex items-center gap-1.5 ml-2">
           <span className="live-dot" />
           <span className="font-mono text-xs text-slate-300">
-            {now.toUTCString().slice(5, 25)} UTC
+            {observerTime} {observerTimeLabel}
           </span>
         </div>
         {selectedSat && (
@@ -569,6 +587,7 @@ export default function App() {
           <SatelliteMap
             satellites={satellites}
             selectedId={selectedId}
+            focusTargetId={focusTargetId}
             observer={observer}
             groundTracks={groundTracks}
             currentPositions={currentPositions}
@@ -622,7 +641,9 @@ export default function App() {
                 radioFrequency={observer.radioFrequency}
                 isVisible={isCurrentlyVisible}
                 selectedSat={selectedSat}
+                isFocused={selectedSat?.id === focusTargetId}
                 onToggleLayer={handleToggleLayer}
+                onToggleFocus={handleToggleFocus}
               />
             )}
             {rightTab === 'passes' && (
@@ -630,6 +651,7 @@ export default function App() {
                 passes={passes}
                 loading={passesLoading}
                 onRefresh={computePasses}
+                observerTimeZone={observerTimeZone}
               />
             )}
             {rightTab === 'skyplot' && (

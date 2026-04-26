@@ -10,7 +10,9 @@ interface Props {
   radioFrequency: number;
   isVisible: boolean;
   selectedSat?: StoredSatellite | null;
+  isFocused?: boolean;
   onToggleLayer?: (id: string, layer: 'location' | 'groundTrack' | 'visibilityCircle') => void;
+  onToggleFocus?: (id: string) => void;
 }
 
 function CompassRose({ azimuth, elevation }: { azimuth: number; elevation: number }) {
@@ -134,7 +136,9 @@ export default function PointingInfo({
   radioFrequency,
   isVisible,
   selectedSat,
+  isFocused,
   onToggleLayer,
+  onToggleFocus,
 }: Props) {
   if (!lookAngles || !position) {
     return (
@@ -153,18 +157,20 @@ export default function PointingInfo({
     return dirs[Math.round(az / 22.5) % 16];
   };
 
-  const LayerToggle = ({ layer, label }: { layer: 'location' | 'groundTrack' | 'visibilityCircle'; label: string }) => {
-    const enabled =
-      layer === 'location'
-        ? selectedSat?.showLocation === true
-        : layer === 'groundTrack'
-        ? selectedSat?.showGroundTrack === true
-        : selectedSat?.showVisibilityCircle === true;
+  const Toggle = ({
+    label,
+    enabled,
+    onClick,
+  }: {
+    label: string;
+    enabled: boolean;
+    onClick: () => void;
+  }) => {
     return (
       <button
         type="button"
-        className="flex items-center gap-1 cursor-pointer"
-        onClick={() => selectedSat && onToggleLayer && onToggleLayer(selectedSat.id, layer)}
+        className="flex items-center gap-1 cursor-pointer flex-shrink-0"
+        onClick={onClick}
       >
         <span className="text-[10px] text-slate-400">{label}</span>
         <span
@@ -205,11 +211,28 @@ export default function PointingInfo({
 
       {/* Layer toggles for selected satellite */}
       {selectedSat && onToggleLayer && (
-        <div className="flex items-center gap-3 border border-cyan-900/20 rounded-lg px-3 py-2">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border border-cyan-900/20 rounded-lg px-3 py-2">
           <span className="text-[10px] text-slate-400 uppercase tracking-wider mr-1">Display</span>
-          <LayerToggle layer="location" label="Loc" />
-          <LayerToggle layer="groundTrack" label="Track" />
-          <LayerToggle layer="visibilityCircle" label="Circle" />
+          <Toggle
+            label="Loc"
+            enabled={selectedSat.showLocation === true}
+            onClick={() => onToggleLayer(selectedSat.id, 'location')}
+          />
+          <Toggle
+            label="Track"
+            enabled={selectedSat.showGroundTrack === true}
+            onClick={() => onToggleLayer(selectedSat.id, 'groundTrack')}
+          />
+          <Toggle
+            label="Circle"
+            enabled={selectedSat.showVisibilityCircle === true}
+            onClick={() => onToggleLayer(selectedSat.id, 'visibilityCircle')}
+          />
+          <Toggle
+            label="Focus"
+            enabled={isFocused === true}
+            onClick={() => onToggleFocus?.(selectedSat.id)}
+          />
         </div>
       )}
 

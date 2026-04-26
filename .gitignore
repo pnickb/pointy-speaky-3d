@@ -2,3 +2,12 @@ node_modules
 dist
 .DS_Store
 *.local
+
+# LLM/copilot instruction and record files
+AGENTS.md
+copilot-instructions.md
+*.instructions.md
+*.prompt.md
+*.agent.md
+SKILL.md
+memories/

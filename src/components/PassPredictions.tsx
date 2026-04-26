@@ -1,15 +1,12 @@
-import React, { useEffect, useRef } from 'react';
-import type { StoredSatellite, Observer, SatellitePass } from '../types/satellite';
-import { getSatelliteEci, getLookAngles } from '../utils/propagator';
+import React from 'react';
+import type { SatellitePass } from '../types/satellite';
+import { formatTimeInTimeZone, formatUtcOffsetLabel } from '../utils/timezone';
 
 interface Props {
   passes: SatellitePass[];
   loading: boolean;
   onRefresh: () => void;
-}
-
-function formatTime(d: Date): string {
-  return d.toUTCString().slice(5, 25);
+  observerTimeZone: string;
 }
 
 function formatDuration(sec: number): string {
@@ -31,7 +28,9 @@ function elClass(el: number): string {
   return 'text-slate-400';
 }
 
-export default function PassPredictions({ passes, loading, onRefresh }: Props) {
+export default function PassPredictions({ passes, loading, onRefresh, observerTimeZone }: Props) {
+  const offsetLabel = formatUtcOffsetLabel(new Date(), observerTimeZone);
+
   if (loading) {
     return (
       <div className="flex items-center justify-center h-24 text-slate-500 text-xs gap-2">
@@ -45,7 +44,7 @@ export default function PassPredictions({ passes, loading, onRefresh }: Props) {
     <div>
       <div className="flex items-center justify-between mb-2">
         <span className="text-xs font-semibold text-slate-300 uppercase tracking-wider">
-          Upcoming Passes (24 h)
+          Upcoming Passes (24 h, {offsetLabel})
         </span>
         <button className="btn-secondary text-xs py-0.5 px-2" onClick={onRefresh}>
           ↻ Refresh
@@ -87,17 +86,17 @@ export default function PassPredictions({ passes, loading, onRefresh }: Props) {
               <div className="grid grid-cols-3 gap-1 text-[10px] mb-1">
                 <div>
                   <div className="text-slate-500">AOS</div>
-                  <div className="text-slate-300 font-mono">{formatTime(pass.rise.time)}</div>
+                  <div className="text-slate-300 font-mono">{formatTimeInTimeZone(pass.rise.time, observerTimeZone)}</div>
                   <div className="text-slate-500">{formatAz(pass.rise.azimuth)}</div>
                 </div>
                 <div>
                   <div className="text-slate-500">TCA</div>
-                  <div className="text-slate-300 font-mono">{formatTime(pass.maxEl.time)}</div>
+                  <div className="text-slate-300 font-mono">{formatTimeInTimeZone(pass.maxEl.time, observerTimeZone)}</div>
                   <div className={elClass(pass.maxElevation)}>{pass.maxEl.elevation.toFixed(1)}° el</div>
                 </div>
                 <div>
                   <div className="text-slate-500">LOS</div>
-                  <div className="text-slate-300 font-mono">{formatTime(pass.set.time)}</div>
+                  <div className="text-slate-300 font-mono">{formatTimeInTimeZone(pass.set.time, observerTimeZone)}</div>
                   <div className="text-slate-500">{formatAz(pass.set.azimuth)}</div>
                 </div>
               </div>
