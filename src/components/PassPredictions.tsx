@@ -10,9 +10,8 @@ interface Props {
 }
 
 function formatDuration(sec: number): string {
-  const m = Math.floor(sec / 60);
-  const s = Math.round(sec % 60);
-  return `${m}m ${s}s`;
+  const total = Math.round(sec);
+  return `${Math.floor(total / 60)}m ${total % 60}s`;
 }
 
 function formatAz(az: number): string {

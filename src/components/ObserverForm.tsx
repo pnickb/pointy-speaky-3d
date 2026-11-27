@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import type { Observer } from '../types/satellite';
 
 interface Props {
@@ -6,8 +6,67 @@ interface Props {
   onChange: (obs: Observer) => void;
 }
 
+type NumericKey = 'latitude' | 'longitude' | 'altitude' | 'minElevation' | 'radioFrequency';
+
+/**
+ * Numeric input that keeps its own text while the user edits, and only commits
+ * finite values inside [min, max]. Empty or partial input ("", "-", "1e") never
+ * reaches observer state, so NaN can't be persisted or sent to Cesium.
+ */
+function NumberField({
+  label,
+  value,
+  step,
+  min,
+  max,
+  onCommit,
+}: {
+  label: string;
+  value: number;
+  step: string;
+  min?: number;
+  max?: number;
+  onCommit: (v: number) => void;
+}) {
+  const [text, setText] = useState(String(value));
+
+  // Follow external changes (e.g. GPS button) unless the draft already means the same number.
+  useEffect(() => {
+    setText((prev) => (Number(prev) === value && prev.trim() !== '' ? prev : String(value)));
+  }, [value]);
+
+  const isValid = (n: number) =>
+    Number.isFinite(n) && (min === undefined || n >= min) && (max === undefined || n <= max);
+
+  const parsed = text.trim() === '' ? NaN : Number(text);
+  const invalid = !isValid(parsed);
+
+  return (
+    <div>
+      <label className="block text-xs text-slate-400 mb-1">{label}</label>
+      <input
+        type="number"
+        step={step}
+        min={min}
+        max={max}
+        className="dark-input"
+        style={invalid ? { borderColor: 'rgba(239,68,68,0.6)' } : undefined}
+        value={text}
+        onChange={(e) => {
+          setText(e.target.value);
+          const n = e.target.value.trim() === '' ? NaN : Number(e.target.value);
+          if (isValid(n)) onCommit(n);
+        }}
+        onBlur={() => {
+          if (invalid) setText(String(value));
+        }}
+      />
+    </div>
+  );
+}
+
 export default function ObserverForm({ observer, onChange }: Props) {
-  const update = (key: keyof Observer, val: string | number) => {
+  const update = (key: NumericKey | 'name', val: string | number) => {
     onChange({ ...observer, [key]: val });
   };
 
@@ -45,67 +104,52 @@ export default function ObserverForm({ observer, onChange }: Props) {
 
       {/* Lat/lon */}
       <div className="grid grid-cols-2 gap-2">
-        <div>
-          <label className="block text-xs text-slate-400 mb-1">Latitude (°)</label>
-          <input
-            type="number"
-            step="0.0001"
-            min="-90"
-            max="90"
-            className="dark-input"
-            value={observer.latitude}
-            onChange={(e) => update('latitude', parseFloat(e.target.value))}
-          />
-        </div>
-        <div>
-          <label className="block text-xs text-slate-400 mb-1">Longitude (°)</label>
-          <input
-            type="number"
-            step="0.0001"
-            min="-180"
-            max="180"
-            className="dark-input"
-            value={observer.longitude}
-            onChange={(e) => update('longitude', parseFloat(e.target.value))}
-          />
-        </div>
+        <NumberField
+          label="Latitude (°)"
+          step="0.0001"
+          min={-90}
+          max={90}
+          value={observer.latitude}
+          onCommit={(v) => update('latitude', v)}
+        />
+        <NumberField
+          label="Longitude (°)"
+          step="0.0001"
+          min={-180}
+          max={180}
+          value={observer.longitude}
+          onCommit={(v) => update('longitude', v)}
+        />
       </div>
 
       {/* Altitude */}
       <div className="grid grid-cols-2 gap-2">
-        <div>
-          <label className="block text-xs text-slate-400 mb-1">Altitude (m)</label>
-          <input
-            type="number"
-            step="1"
-            className="dark-input"
-            value={observer.altitude}
-            onChange={(e) => update('altitude', parseFloat(e.target.value) || 0)}
-          />
-        </div>
-        <div>
-          <label className="block text-xs text-slate-400 mb-1">Min. Elevation (°)</label>
-          <input
-            type="number"
-            step="1"
-            min="0"
-            max="30"
-            className="dark-input"
-            value={observer.minElevation}
-            onChange={(e) => update('minElevation', parseFloat(e.target.value) || 0)}
-          />
-        </div>
+        <NumberField
+          label="Altitude (m)"
+          step="1"
+          min={-500}
+          max={10000}
+          value={observer.altitude}
+          onCommit={(v) => update('altitude', v)}
+        />
+        <NumberField
+          label="Min. Elevation (°)"
+          step="1"
+          min={0}
+          max={30}
+          value={observer.minElevation}
+          onCommit={(v) => update('minElevation', v)}
+        />
       </div>
 
       {/* Radio frequency */}
       <div>
-        <label className="block text-xs text-slate-400 mb-1">Radio Frequency (MHz)</label>
-        <input
-          type="number"
+        <NumberField
+          label="Radio Frequency (MHz)"
           step="0.001"
-          className="dark-input"
+          min={0.001}
           value={observer.radioFrequency}
-          onChange={(e) => update('radioFrequency', parseFloat(e.target.value) || 145.8)}
+          onCommit={(v) => update('radioFrequency', v)}
         />
         <div className="text-[10px] text-slate-500 mt-0.5">Used for Doppler shift calculations</div>
       </div>

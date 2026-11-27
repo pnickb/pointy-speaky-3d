@@ -37,8 +37,6 @@ export default function TLEFetchModal({ onAdd, onClose, existing }: Props) {
   const [error, setError] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const existingNames = new Set(existing.map((s) => s.name));
-
   const downloadJsonText = (raw: string, fileName: string) => {
     const blob = new Blob([raw], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -123,9 +121,7 @@ export default function TLEFetchModal({ onAdd, onClose, existing }: Props) {
       if (!entries.length) {
         setError('No orbital data returned. Check your internet connection.');
       } else {
-        const uniqueEntries = entries.filter((e) => !existingNames.has(e.name));
-        const skippedCount = entries.length - uniqueEntries.length;
-        const newSats: StoredSatellite[] = uniqueEntries
+        const newSats: StoredSatellite[] = entries
           .map((e, i) => {
             const usingOmm = !!e.omm;
             return {
@@ -142,19 +138,11 @@ export default function TLEFetchModal({ onAdd, onClose, existing }: Props) {
             };
           });
         if (newSats.length === 0) {
-          setStatus(
-            skippedCount > 0
-              ? `${groupLabel} is already fully imported (${skippedCount} duplicates skipped).`
-              : `No new satellites were added from ${groupLabel}.`
-          );
+          setStatus(`No satellites were returned from ${groupLabel}.`);
           return;
         }
         onAdd(newSats);
-        setStatus(
-          skippedCount > 0
-            ? `Added ${newSats.length} satellites from ${groupLabel} (${skippedCount} duplicates skipped).${autoSavedFile ? ` Saved ${autoSavedFile}.` : ''}`
-            : `Added ${newSats.length} satellites from ${groupLabel}.${autoSavedFile ? ` Saved ${autoSavedFile}.` : ''}`
-        );
+        setStatus(`Processed ${newSats.length} satellites from ${groupLabel}.${autoSavedFile ? ` Saved ${autoSavedFile}.` : ''}`);
       }
     } finally {
       setLoading(false);
@@ -176,9 +164,7 @@ export default function TLEFetchModal({ onAdd, onClose, existing }: Props) {
           setError('No valid OMM entries found in file.');
           return;
         }
-        const uniqueEntries = entries.filter((en) => !existingNames.has(en.name));
-        const skipped = entries.length - uniqueEntries.length;
-        const newSats: StoredSatellite[] = uniqueEntries.map((en, i) => ({
+        const newSats: StoredSatellite[] = entries.map((en, i) => ({
           id: uuidv4(),
           name: en.name,
           type: en.omm ? ('omm' as const) : ('tle' as const),
@@ -191,14 +177,10 @@ export default function TLEFetchModal({ onAdd, onClose, existing }: Props) {
           createdAt: new Date().toISOString(),
         }));
         if (!newSats.length) {
-          setStatus(`All ${skipped} entries already imported.`);
+          setStatus('No satellites were imported from file.');
         } else {
           onAdd(newSats);
-          setStatus(
-            skipped > 0
-              ? `Added ${newSats.length} satellites from file (${skipped} duplicates skipped).`
-              : `Added ${newSats.length} satellites from ${file.name}.`
-          );
+          setStatus(`Processed ${newSats.length} satellites from ${file.name}.`);
         }
       } catch (err) {
         setError('Parse error: ' + (err instanceof Error ? err.message : String(err)));

@@ -8,17 +8,41 @@ export function resolveObserverTimeZone(latitude: number, longitude: number): st
   }
 }
 
+// Constructing Intl.DateTimeFormat is comparatively expensive; cache one per zone.
+const dateTimeFormatters = new Map<string, Intl.DateTimeFormat>();
+const offsetFormatters = new Map<string, Intl.DateTimeFormat>();
+
+function cached(
+  cache: Map<string, Intl.DateTimeFormat>,
+  timeZone: string,
+  create: (tz: string) => Intl.DateTimeFormat
+): Intl.DateTimeFormat {
+  let formatter = cache.get(timeZone);
+  if (!formatter) {
+    try {
+      formatter = create(timeZone);
+    } catch {
+      // Unknown zone id: fall back to UTC rather than throwing during render.
+      formatter = create('UTC');
+    }
+    cache.set(timeZone, formatter);
+  }
+  return formatter;
+}
+
 export function formatTimeInTimeZone(date: Date, timeZone: string): string {
-  const formatter = new Intl.DateTimeFormat('en-CA', {
-    timeZone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hour12: false,
-  });
+  const formatter = cached(dateTimeFormatters, timeZone, (tz) =>
+    new Intl.DateTimeFormat('en-CA', {
+      timeZone: tz,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false,
+    })
+  );
 
   const parts = formatter.formatToParts(date);
   const map = new Map<string, string>();
@@ -37,13 +61,15 @@ export function formatTimeInTimeZone(date: Date, timeZone: string): string {
 }
 
 export function formatUtcOffsetLabel(date: Date, timeZone: string): string {
-  const formatter = new Intl.DateTimeFormat('en-US', {
-    timeZone,
-    hour: '2-digit',
-    minute: '2-digit',
-    timeZoneName: 'shortOffset',
-    hour12: false,
-  });
+  const formatter = cached(offsetFormatters, timeZone, (tz) =>
+    new Intl.DateTimeFormat('en-US', {
+      timeZone: tz,
+      hour: '2-digit',
+      minute: '2-digit',
+      timeZoneName: 'shortOffset',
+      hour12: false,
+    })
+  );
 
   const tzPart = formatter
     .formatToParts(date)

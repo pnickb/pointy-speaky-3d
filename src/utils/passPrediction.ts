@@ -57,6 +57,28 @@ export function predictPasses(
   let inPass = false;
   let passStart = 0;
 
+  // If the satellite is already above minEl at the start, the pass began earlier:
+  // walk backwards to find the real AOS instead of reporting one at `start`.
+  const elevationAt = (ms: number): number | null => {
+    const d = new Date(ms);
+    const eci = getSatelliteEci(sat, d);
+    return eci ? getLookAngles(eci, observer, d).elevation : null;
+  };
+  const startEl = elevationAt(t);
+  if (startEl !== null && startEl >= minEl) {
+    inPass = true;
+    passStart = t;
+    const maxLookbackMs = Math.min(period, 2 * 3600) * 1000;
+    for (let back = t - step * 1000; back >= t - maxLookbackMs; back -= step * 1000) {
+      const el = elevationAt(back);
+      if (el === null) break;
+      if (el < minEl) {
+        passStart = refineTime(sat, observer, back, back + step * 1000, minEl, 'rise');
+        break;
+      }
+    }
+  }
+
   while (t <= endTime && passes.length < maxPasses) {
     const date = new Date(t);
     const eci = getSatelliteEci(sat, date);
@@ -129,13 +151,16 @@ function buildPass(
   let maxEl = -90;
   let tcaMs = aosMs;
   let isVisualPass = false;
+  const track: SatellitePass['track'] = [];
 
   for (let i = 0; i <= steps; i++) {
     const t = aosMs + i * dt;
     const d = new Date(t);
     const eci = getSatelliteEci(sat, d);
     if (!eci) continue;
-    const el = getLookAngles(eci, observer, d).elevation;
+    const look = getLookAngles(eci, observer, d);
+    const el = look.elevation;
+    track.push({ azimuth: look.azimuth, elevation: el });
     if (el > maxEl) {
       maxEl = el;
       tcaMs = t;
@@ -180,5 +205,6 @@ function buildPass(
     dopplerRise: dopplerAt(aosMs),
     dopplerTCA: dopplerAt(tcaMs),
     dopplerSet: dopplerAt(losMs),
+    track,
   };
 }

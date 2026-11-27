@@ -150,7 +150,7 @@ export async function fetchOrbitByNorad(noradId: number): Promise<OrbitEntry | n
       const tleUrl = `${CELESTRAK_BASE}?CATNR=${noradId}&FORMAT=TLE`;
       const tleText = await fetchTextWithFallback(tleUrl, 10000);
       const tleEntries = tleText ? parseTLEBatch(tleText) : [];
-      return mergeOmmWithTleByName(ommEntries, tleEntries)[0] ?? ommEntries[0];
+      return mergeOmmWithTle(ommEntries, tleEntries)[0] ?? ommEntries[0];
     }
   }
 
@@ -172,7 +172,7 @@ export async function fetchOrbitGroup(group: string): Promise<OrbitEntry[]> {
       const tleUrl = `${CELESTRAK_BASE}?GROUP=${group}&FORMAT=TLE`;
       const tleText = await fetchTextWithFallback(tleUrl, 15000);
       const tleEntries = tleText ? parseTLEBatch(tleText) : [];
-      return mergeOmmWithTleByName(ommEntries, tleEntries);
+      return mergeOmmWithTle(ommEntries, tleEntries);
     }
   }
 
@@ -200,17 +200,30 @@ function parseTLEBatch(text: string): OrbitEntry[] {
   return entries;
 }
 
-function mergeOmmWithTleByName(ommEntries: OrbitEntry[], tleEntries: OrbitEntry[]): OrbitEntry[] {
+/** NORAD catalog number from TLE line 1 (columns 3-7), or undefined. */
+function noradFromTleLine1(line1: string | undefined): number | undefined {
+  if (!line1) return undefined;
+  const n = Number(line1.slice(2, 7).trim());
+  return Number.isInteger(n) && n > 0 ? n : undefined;
+}
+
+/**
+ * Attach a fallback TLE to each OMM entry. Matches on NORAD catalog number,
+ * because object names are not unique (e.g. many "... DEB" or "OBJECT A" rows).
+ */
+function mergeOmmWithTle(ommEntries: OrbitEntry[], tleEntries: OrbitEntry[]): OrbitEntry[] {
   if (ommEntries.length === 0) return [];
   if (tleEntries.length === 0) return ommEntries;
 
-  const byName = new Map<string, OrbitEntry>();
+  const byNorad = new Map<number, OrbitEntry>();
   tleEntries.forEach((entry) => {
-    byName.set(entry.name.trim().toUpperCase(), entry);
+    const norad = noradFromTleLine1(entry.line1);
+    if (norad !== undefined) byNorad.set(norad, entry);
   });
 
   return ommEntries.map((entry) => {
-    const tleMatch = byName.get(entry.name.trim().toUpperCase());
+    const norad = entry.omm?.NORAD_CAT_ID;
+    const tleMatch = norad !== undefined ? byNorad.get(norad) : undefined;
     return {
       ...entry,
       line1: tleMatch?.line1,

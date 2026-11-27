@@ -20,33 +20,6 @@ body {
   overflow: hidden;
 }
 
-/* ── Leaflet overrides ───────────────────────────────────────────────────── */
-.leaflet-container {
-  background: #060912 !important;
-  font-family: 'Inter', system-ui, sans-serif;
-}
-
-.leaflet-control-attribution {
-  background: rgba(6, 9, 18, 0.7) !important;
-  color: #64748b !important;
-  font-size: 10px !important;
-}
-
-.leaflet-control-attribution a {
-  color: #94a3b8 !important;
-}
-
-.leaflet-control-zoom a {
-  background: #0f1628 !important;
-  color: #94a3b8 !important;
-  border-color: #1e2a48 !important;
-}
-
-.leaflet-control-zoom a:hover {
-  background: #1e2a48 !important;
-  color: #e2e8f0 !important;
-}
-
 /* ── Scrollbars ──────────────────────────────────────────────────────────── */
 ::-webkit-scrollbar {
   width: 6px;
