@@ -11,7 +11,6 @@ import { json2satrec, twoline2satrec, propagate } from '../vendor/satellite-pure
 import type {
   OrbitalElements,
   SatellitePosition,
-  GroundTrackPoint,
   StoredSatellite,
 } from '../types/satellite';
 
@@ -142,7 +141,7 @@ function propagateKeplerian(
 }
 
 // ─── ECI → ECEF → Geodetic ────────────────────────────────────────────────────
-function eciToEcef(
+export function eciToEcef(
   posEci: [number, number, number],
   gmst: number
 ): [number, number, number] {
@@ -159,7 +158,7 @@ function eciToEcef(
  * Convert ECEF (km) to geodetic lat/lon/alt using Bowring's method.
  * Returns { lat, lon } in degrees, alt in km.
  */
-function ecefToGeodetic(ecef: [number, number, number]): {
+export function ecefToGeodetic(ecef: [number, number, number]): {
   lat: number;
   lon: number;
   alt: number;
@@ -176,9 +175,22 @@ function ecefToGeodetic(ecef: [number, number, number]): {
     p - e2 * RE * Math.cos(theta) ** 3
   );
   const sinLat = Math.sin(lat);
+  const cosLat = Math.cos(lat);
   const N = RE / Math.sqrt(1 - e2 * sinLat * sinLat);
-  const alt = p / Math.cos(lat) - N;
+  // h = p·cosφ + z·sinφ − a²/N: stays finite at the poles (p / cosφ − N divided by ~0).
+  const alt = p * cosLat + z * sinLat - (RE * RE) / N;
   return { lat: rad2deg(lat), lon, alt };
+}
+
+/** WGS84 geodetic (degrees, km) to ECEF km. */
+export function geodeticToEcef(latDeg: number, lonDeg: number, altKm: number): [number, number, number] {
+  const lat = deg2rad(latDeg);
+  const lon = deg2rad(lonDeg);
+  const e2 = F * (2 - F);
+  const sinLat = Math.sin(lat);
+  const N = RE / Math.sqrt(1 - e2 * sinLat * sinLat);
+  const r = (N + altKm) * Math.cos(lat);
+  return [r * Math.cos(lon), r * Math.sin(lon), (N * (1 - e2) + altKm) * sinLat];
 }
 
 // ─── Sun position (simplified) ────────────────────────────────────────────────
@@ -403,54 +415,6 @@ export function orbitalPeriod(sat: StoredSatellite): number {
     return 2 * Math.PI * Math.sqrt(a ** 3 / MU);
   }
   return 5400;
-}
-
-// ─── Ground track ─────────────────────────────────────────────────────────────
-/**
- * Compute ground track points over a specified number of orbits.
- * Returns positions sampled every ~30 seconds.
- */
-export function computeGroundTrack(
-  sat: StoredSatellite,
-  startDate: Date,
-  numOrbits: number = 2
-): GroundTrackPoint[] {
-  const period = orbitalPeriod(sat);
-  const totalSeconds = period * numOrbits;
-  const step = Math.max(15, period / 200); // ~200 points per orbit
-  const points: GroundTrackPoint[] = [];
-
-  for (let t = 0; t <= totalSeconds; t += step) {
-    const date = new Date(startDate.getTime() + t * 1000);
-    const pos = getSatellitePosition(sat, date);
-    if (pos) {
-      points.push({ lat: pos.latitude, lon: pos.longitude, alt: pos.altitude, timestamp: date });
-    }
-  }
-  return points;
-}
-
-/**
- * Split a ground track into sub-tracks at antimeridian crossings so that
- * Leaflet polylines don't draw across the world.
- */
-export function splitGroundTrack(
-  points: GroundTrackPoint[]
-): GroundTrackPoint[][] {
-  if (points.length === 0) return [];
-  const tracks: GroundTrackPoint[][] = [];
-  let current: GroundTrackPoint[] = [points[0]];
-
-  for (let i = 1; i < points.length; i++) {
-    const dLon = points[i].lon - points[i - 1].lon;
-    if (Math.abs(dLon) > 180) {
-      tracks.push(current);
-      current = [];
-    }
-    current.push(points[i]);
-  }
-  tracks.push(current);
-  return tracks.filter((t) => t.length > 0);
 }
 
 /** Validate a TLE string pair — returns error message or null */

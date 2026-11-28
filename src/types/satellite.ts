@@ -61,6 +61,8 @@ export interface StoredSatellite {
   showLocation?: boolean;
   /** Show ground-track polyline on map */
   showGroundTrack?: boolean;
+  /** Show orbital path polyline in space */
+  showOrbit?: boolean;
   /** Show visibility footprint circle when selected */
   showVisibilityCircle?: boolean;
   createdAt: string;
@@ -114,13 +116,8 @@ export interface SatellitePass {
   dopplerTCA: number;
   /** Doppler shift in Hz at set */
   dopplerSet: number;
-}
-
-export interface GroundTrackPoint {
-  lat: number;
-  lon: number;
-  alt: number;
-  timestamp: Date;
+  /** Sampled path across the sky from rise to set, for the sky plot. */
+  track: Array<{ azimuth: number; elevation: number }>;
 }
 
 export interface SatelliteGroup {
@@ -130,8 +127,3 @@ export interface SatelliteGroup {
   collapsed: boolean;
 }
 
-export interface AppState {
-  satellites: StoredSatellite[];
-  selectedSatelliteId: string | null;
-  observer: Observer;
-}

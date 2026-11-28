@@ -14,7 +14,7 @@ interface Props {
   existing: StoredSatellite[];
 }
 
-const DEFAULT_ELEMENTS: OrbitalElements = {
+const defaultElements = (): OrbitalElements => ({
   semiMajorAxis: 6778,
   eccentricity: 0.001,
   inclination: 51.6,
@@ -22,7 +22,7 @@ const DEFAULT_ELEMENTS: OrbitalElements = {
   argumentOfPerigee: 0,
   meanAnomaly: 0,
   epoch: new Date().toISOString(),
-};
+});
 
 type FormTab = 'tle' | 'keplerian' | 'presets';
 
@@ -37,7 +37,7 @@ export default function SatelliteForm({ onAdd, existing }: Props) {
   const [tleRaw, setTleRaw] = useState('');
 
   // Keplerian fields
-  const [elements, setElements] = useState<OrbitalElements>(DEFAULT_ELEMENTS);
+  const [elements, setElements] = useState<OrbitalElements>(defaultElements);
 
   const updateEl = (key: keyof OrbitalElements, val: string) => {
     setElements((prev) => ({
@@ -111,7 +111,7 @@ export default function SatelliteForm({ onAdd, existing }: Props) {
       onAdd(sat);
       setName('');
       setNotes('');
-      setElements(DEFAULT_ELEMENTS);
+      setElements(defaultElements());
     }
   };
 
@@ -284,9 +284,15 @@ export default function SatelliteForm({ onAdd, existing }: Props) {
                 <label className="block text-xs text-slate-400 mb-1">Epoch (UTC)</label>
                 <input
                   type="datetime-local"
+                  step="1"
                   className="dark-input"
-                  value={elements.epoch.slice(0, 16)}
-                  onChange={(e) => updateEl('epoch', new Date(e.target.value).toISOString())}
+                  value={elements.epoch.slice(0, 19)}
+                  onChange={(e) => {
+                    // The input shows UTC, so parse it as UTC (append 'Z'); ignore
+                    // empty/partial values instead of throwing on an invalid Date.
+                    const ms = Date.parse(`${e.target.value}Z`);
+                    if (!Number.isNaN(ms)) updateEl('epoch', new Date(ms).toISOString());
+                  }}
                 />
               </div>
             </div>

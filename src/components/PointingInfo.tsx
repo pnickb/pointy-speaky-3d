@@ -11,7 +11,7 @@ interface Props {
   isVisible: boolean;
   selectedSat?: StoredSatellite | null;
   isFocused?: boolean;
-  onToggleLayer?: (id: string, layer: 'location' | 'groundTrack' | 'visibilityCircle') => void;
+  onToggleLayer?: (id: string, layer: 'location' | 'groundTrack' | 'orbit' | 'visibilityCircle') => void;
   onToggleFocus?: (id: string) => void;
 }
 
@@ -128,6 +128,38 @@ function InfoRow({
   );
 }
 
+function Toggle({
+  label,
+  enabled,
+  onClick,
+}: {
+  label: string;
+  enabled: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      className="flex items-center gap-1 cursor-pointer flex-shrink-0"
+      onClick={onClick}
+      aria-pressed={enabled}
+    >
+      <span className="text-[10px] text-slate-400">{label}</span>
+      <span
+        className={`relative inline-flex h-3.5 w-6 items-center rounded-full transition-colors ${
+          enabled ? 'bg-cyan-500/70' : 'bg-slate-700'
+        }`}
+      >
+        <span
+          className={`inline-block h-2.5 w-2.5 transform rounded-full bg-white transition-transform ${
+            enabled ? 'translate-x-3' : 'translate-x-0.5'
+          }`}
+        />
+      </span>
+    </button>
+  );
+}
+
 export default function PointingInfo({
   satName,
   satColor,
@@ -155,37 +187,6 @@ export default function PointingInfo({
   const compassLabel = (az: number) => {
     const dirs = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
     return dirs[Math.round(az / 22.5) % 16];
-  };
-
-  const Toggle = ({
-    label,
-    enabled,
-    onClick,
-  }: {
-    label: string;
-    enabled: boolean;
-    onClick: () => void;
-  }) => {
-    return (
-      <button
-        type="button"
-        className="flex items-center gap-1 cursor-pointer flex-shrink-0"
-        onClick={onClick}
-      >
-        <span className="text-[10px] text-slate-400">{label}</span>
-        <span
-          className={`relative inline-flex h-3.5 w-6 items-center rounded-full transition-colors ${
-            enabled ? 'bg-cyan-500/70' : 'bg-slate-700'
-          }`}
-        >
-          <span
-            className={`inline-block h-2.5 w-2.5 transform rounded-full bg-white transition-transform ${
-              enabled ? 'translate-x-3' : 'translate-x-0.5'
-            }`}
-          />
-        </span>
-      </button>
-    );
   };
 
   return (
@@ -222,6 +223,11 @@ export default function PointingInfo({
             label="Track"
             enabled={selectedSat.showGroundTrack === true}
             onClick={() => onToggleLayer(selectedSat.id, 'groundTrack')}
+          />
+          <Toggle
+            label="Orbit"
+            enabled={selectedSat.showOrbit === true}
+            onClick={() => onToggleLayer(selectedSat.id, 'orbit')}
           />
           <Toggle
             label="Circle"
